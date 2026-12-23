@@ -14,32 +14,40 @@
         <p>理由：{{ result.reasoning }}</p>
         <p v-if="result.alternative">备选：{{ result.alternative }}</p>
       </div>
-      <DiscardComparisonView v-if="comparison" :comparison="comparison" />
       <p v-if="!result && !messages.length && !loading" class="ai-empty">想知道为什么这样打？直接提问，或先分析当前牌面。</p>
       <div class="ai-messages" role="log" aria-label="本局面问答记录" aria-live="polite">
         <article v-for="(message, index) in messages" :key="index" class="ai-message" :class="`ai-message--${message.role}`">
           <strong>{{ message.role === 'user' ? '你' : 'AI' }}</strong>
           <p>{{ message.content }}</p>
         </article>
+        <article v-if="pendingQuestion || failedQuestion" class="ai-message ai-message--user">
+          <strong>你</strong><p>{{ pendingQuestion || failedQuestion }}</p>
+        </article>
       </div>
       <p v-if="loading" class="ai-loading" role="status">{{ status || '正在请求 AI 回答…' }}</p>
       <div v-if="error" class="ai-error" role="alert">
         <p>{{ error }}</p>
         <button class="btn btn--ghost btn--sm" data-action="settings" @click="$emit('settings')">打开设置</button>
-        <button v-if="draft.trim()" class="btn btn--ghost btn--sm" :disabled="loading || atLimit" @click="submit">重试提问</button>
-        <button v-else class="btn btn--ghost btn--sm" :disabled="loading" @click="$emit('analyze')">重试分析</button>
+        <button v-if="failedQuestion" class="btn btn--ghost btn--sm" :disabled="loading || atLimit" @click="$emit('retry-question')">重试上一条提问</button>
+        <button v-else-if="errorKind !== 'analysis' && draft.trim()" class="btn btn--ghost btn--sm" :disabled="loading || atLimit" @click="submit">重试提问</button>
+        <button v-else-if="errorKind === 'analysis'" class="btn btn--ghost btn--sm" :disabled="loading" @click="$emit('analyze')">重试分析</button>
       </div>
+      <details v-if="comparison" :key="`${tileLabel(comparison.a.discardTile)}-${tileLabel(comparison.b.discardTile)}-${messages.length}-${!!pendingQuestion}`" class="ai-comparison" data-comparison>
+        <summary>查看本地出牌对比：{{ tileLabel(comparison.a.discardTile) }} / {{ tileLabel(comparison.b.discardTile) }}</summary>
+        <p v-if="comparisonSource === 'analysis'" class="ai-hint">默认对比 AI 推荐牌和本地排序靠前的另一候选牌。</p>
+        <DiscardComparisonView :comparison="comparison" />
+      </details>
     </div>
     <form class="ai-composer" novalidate @submit.prevent="submit">
       <div class="ai-quick">
-        <button v-if="result" type="button" class="btn btn--ghost btn--sm" :disabled="loading || !canAsk" @click="draft = '为什么推荐这张？'">为什么推荐这张？</button>
-        <button v-if="result" type="button" class="btn btn--ghost btn--sm" :disabled="loading || !canAsk" @click="draft = '和另一张相比呢？'">和另一张相比呢？</button>
-        <button type="button" class="btn btn--ghost btn--sm" data-question="acceptance" :disabled="loading || !canAsk" @click="draft = '有哪些有效进张？'">有哪些有效进张？</button>
+        <button v-if="result" type="button" class="btn btn--ghost btn--sm" :disabled="loading || !canAsk" @click="draft = snapshot?.game.phase === 'reaction' ? '为什么这样建议？' : '为什么推荐这张？'">{{ snapshot?.game.phase === 'reaction' ? '为什么这样建议？' : '为什么推荐这张？' }}</button>
+        <button v-if="result && snapshot?.game.phase !== 'reaction'" type="button" class="btn btn--ghost btn--sm" :disabled="loading || !canAsk" @click="draft = '和另一张相比呢？'">和另一张相比呢？</button>
+        <button v-if="snapshot?.game.phase !== 'reaction'" type="button" class="btn btn--ghost btn--sm" data-question="acceptance" :disabled="loading || !canAsk" @click="draft = '有哪些有效进张？'">有哪些有效进张？</button>
       </div>
       <label for="ai-question">追问这个局面</label>
-      <textarea id="ai-question" class="resize-none" v-model="draft" rows="2" maxlength="1000" :readonly="loading" :disabled="!canAsk" aria-describedby="ai-question-help" placeholder="例如：打七条和四筒有什么区别？" @keydown.stop="onKeyDown" />
+      <textarea id="ai-question" class="resize-none" v-model="draft" rows="2" maxlength="1000" :disabled="!canAsk && !loading" aria-describedby="ai-question-help" placeholder="例如：打七条和四筒有什么区别？" @keydown.stop="onKeyDown" />
       <p id="ai-question-help" class="ai-hint">
-        <template v-if="!canAsk">轮到你出牌时，可以开始追问。</template>
+        <template v-if="!canAsk">轮到你出牌或决定碰、杠时，可以开始追问。</template>
         <template v-else-if="atLimit">已达到 20 轮，请重新讨论此局面。</template>
         <template v-else><span class="ai-key-hint">Enter 发送 · Shift+Enter 换行 · </span>最多 1000 字符</template>
       </p>
@@ -61,12 +69,12 @@ import type { AIMessage } from '../ai/provider';
 import { tileLabel, type AnalysisSnapshot, type DiscardComparison } from '../ai/followup';
 import DiscardComparisonView from './DiscardComparison.vue';
 const props = withDefaults(defineProps<{
-  result: AnalysisResult | null; loading: boolean; error: string;
-  snapshot?: AnalysisSnapshot | null; comparison?: DiscardComparison | null;
-  messages?: AIMessage[]; stale?: boolean; canAsk?: boolean; atLimit?: boolean; status?: string;
-}>(), { snapshot:null, comparison:null, messages:()=>[], stale:false, canAsk:false, atLimit:false, status:'' });
+  result: AnalysisResult | null; loading: boolean; error: string; errorKind?: 'analysis' | 'question' | '';
+  snapshot?: AnalysisSnapshot | null; comparison?: DiscardComparison | null; comparisonSource?: 'analysis' | 'question';
+  messages?: AIMessage[]; pendingQuestion?: string; failedQuestion?: string; stale?: boolean; canAsk?: boolean; atLimit?: boolean; status?: string;
+}>(), { snapshot:null, comparison:null, comparisonSource:'question', messages:()=>[], pendingQuestion:'', failedQuestion:'', errorKind:'', stale:false, canAsk:false, atLimit:false, status:'' });
 const draft = defineModel<string>('draft', { default:'' });
-const emit = defineEmits<{ analyze:[]; send:[]; cancel:[]; restart:[]; settings:[] }>();
+const emit = defineEmits<{ analyze:[]; send:[]; 'retry-question':[]; cancel:[]; restart:[]; settings:[] }>();
 const contentArea = ref<HTMLElement | null>(null);
 let followBottom = true;
 function rememberScroll() {
@@ -79,7 +87,8 @@ function submit() {
 function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); }
 }
-watch(() => [props.messages.length, props.loading, props.error], async () => {
+watch(() => props.pendingQuestion, (question) => { if (question) followBottom = true; });
+watch(() => [props.messages.length, props.pendingQuestion, props.loading, props.error], async () => {
   if (!followBottom) return;
   await nextTick();
   if (contentArea.value) contentArea.value.scrollTop = contentArea.value.scrollHeight;
@@ -92,6 +101,8 @@ watch(() => [props.messages.length, props.loading, props.error], async () => {
 .ai-title { font-weight:700; font-size:var(--font-md); }
 p { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .ai-hint, .ai-rounds { font-size:var(--font-xs); color:var(--color-text-muted); }
+.ai-comparison summary { color:var(--color-info); font-size:var(--font-xs); }
+.ai-comparison .discard-comparison { margin-top:var(--space-2); }
 .ai-snapshot { border-left:3px solid var(--color-info); padding-left:var(--space-2); font-size:var(--font-xs); }
 .ai-snapshot--old { border-color:var(--color-warning); }
 .ai-snapshot--old strong { color:var(--color-warning); }

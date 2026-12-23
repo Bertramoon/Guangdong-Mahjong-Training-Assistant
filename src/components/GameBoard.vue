@@ -212,9 +212,23 @@ const rightPlayerTenpai = computed(() => isTenpai(3));
 /* 侧列限宽 + 手牌换行：给中央弃牌池让出宽度（与紧凑档同规则，全模式通用） */
 .board-left,
 .board-right {
+  flex: 0 0 20%;
+  container-type: inline-size;
   max-width: 225px;
   min-width: 0;
 }
+.board-left :deep(.other-player),
+.board-right :deep(.other-player) { width: 100%; min-width: 0; }
+.board-left :deep(.other-melds),
+.board-right :deep(.other-melds) { max-width: 100%; }
+.board-left :deep(.meld-area .tile),
+.board-right :deep(.meld-area .tile) { --tile-w: min(32px, 17cqw); --tile-h: min(42px, 22.3cqw); }
+.board-left :deep(.meld-group),
+.board-right :deep(.meld-group) { padding: 2px; gap: 1px; }
+.board-left :deep(.meld-type-label),
+.board-right :deep(.meld-type-label) { font-size: 10px; margin-left: 1px; }
+.board-left :deep(.other-discards),
+.board-right :deep(.other-discards) { flex-wrap: wrap; justify-content: center; max-width: 100%; }
 .board-left :deep(.other-hand),
 .board-right :deep(.other-hand) {
   flex-wrap: wrap;
@@ -269,6 +283,8 @@ const rightPlayerTenpai = computed(() => isTenpai(3));
     gap: 2px;
     padding: 0;
   }
+  .board-left :deep(.meld-area .tile),
+  .board-right :deep(.meld-area .tile),
   .game-board :deep(.meld-area .tile) {
     --tile-w: 16px;
     --tile-h: 22px;
