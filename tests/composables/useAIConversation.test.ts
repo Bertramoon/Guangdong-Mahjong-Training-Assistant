@@ -13,11 +13,87 @@ function setup() {
   const analyze = vi.fn(async () => ({recommendation:'打七条',reasoning:'测试理由'}));
   const loadAdvice = vi.fn(async () => advice);
   const config = ref({endpoint:'https://example.test',apiKey:'test',model:'test'});
+  const reaction = ref<any>(null);
   const scope = effectScope();
-  const api = scope.run(() => useAIConversation(state, config, ref(null), {answer,analyze,loadAdvice}))!;
-  return {api,state,answer,analyze,loadAdvice,config,scope};
+  const api = scope.run(() => useAIConversation(state, config, reaction, {answer,analyze,loadAdvice}))!;
+  return {api,state,answer,analyze,loadAdvice,config,scope,reaction};
 }
 describe('AI conversation lifecycle', () => {
+  it('prepares a clearly chosen comparison after analysis and keeps an in-progress draft', async () => {
+    const {api,analyze,scope}=setup();
+    let resolve!: (value: any) => void;
+    analyze.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+    const pending=api.analyze();
+    await vi.waitFor(() => expect(analyze).toHaveBeenCalled());
+    api.draft.value='正在写的问题';
+    resolve({recommendation:'打七条',reasoning:'测试理由'});
+    await pending;
+    expect(api.draft.value).toBe('正在写的问题');
+    expect(api.comparison.value?.a.discardTile.type).toBe('tiao');
+    expect(api.comparison.value?.b.discardTile.type).toBe('tong');
+    scope.stop();
+  });
+  it('shows a pending question immediately and preserves a new draft typed during the answer', async () => {
+    const {api,answer,scope}=setup();
+    let resolve!: (value: any) => void;
+    answer.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+    api.draft.value='四筒和七条有什么区别';
+    const pending=api.send();
+    await vi.waitFor(() => expect(answer).toHaveBeenCalled());
+    expect(api.pendingQuestion.value).toBe('四筒和七条有什么区别');
+    expect(api.draft.value).toBe('');
+    api.draft.value='下一个问题';
+    resolve({content:'解释',comparison:null}); await pending;
+    expect(api.pendingQuestion.value).toBe('');
+    expect(api.draft.value).toBe('下一个问题');
+    expect(api.messages.value.map(m=>m.content)).toEqual(['四筒和七条有什么区别','解释']);
+    scope.stop();
+  });
+
+  it('keeps a failed question separately when a new draft was typed and retries the failed question', async () => {
+    const {api,answer,scope}=setup();
+    let reject!: (error: Error) => void;
+    answer.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    api.draft.value='原来的问题'; const pending=api.send();
+    await vi.waitFor(() => expect(answer).toHaveBeenCalled());
+    api.draft.value='下一条草稿'; reject(new Error('离线')); await pending;
+    expect(api.draft.value).toBe('下一条草稿');
+    expect(api.failedQuestion.value).toBe('原来的问题');
+    await api.retryQuestion();
+    expect(answer.mock.calls[1][4]).toBe('原来的问题');
+    expect(api.draft.value).toBe('下一条草稿');
+    expect(api.failedQuestion.value).toBe('');
+    scope.stop();
+  });
+  it('keeps both the canceled question and a new draft if a question was canceled while typing', async () => {
+    const {api,answer,scope}=setup();
+    let resolve!: (v:any)=>void;
+    answer.mockImplementationOnce(() => new Promise(r=>{resolve=r;}));
+    api.draft.value='第一问'; const pending=api.send();
+    await vi.waitFor(()=>expect(answer).toHaveBeenCalled());
+    api.draft.value='下一问'; api.cancel();
+    expect(api.draft.value).toBe('下一问');
+    expect(api.failedQuestion.value).toBe('第一问');
+    resolve({content:'旧回答',comparison:null}); await pending;
+    expect(api.messages.value).toHaveLength(0);
+    scope.stop();
+  });
+  it('continues discussing the frozen reaction decision with its local evidence', async () => {
+    const {api,state,answer,loadAdvice,reaction,scope}=setup();
+    state.value.phase='reaction'; state.value.currentPlayer=0;
+    state.value.lastDiscard={type:'tong',value:4,id:9}; state.value.lastDiscardPlayer=1;
+    reaction.value={discardedTile:{type:'tong',value:4},currentShanten:2,pengResult:{bestShanten:1,bestDiscard:{type:'tiao',value:7,id:2},acceptanceCount:1,acceptanceTiles:[{type:'wan',value:3,maxCount:4}]},mingGangResult:null};
+    await api.analyze();
+    expect(api.canAsk.value).toBe(true);
+    state.value.phase='discard'; reaction.value=null;
+    api.draft.value='为什么不碰四筒？'; await api.send();
+    expect(api.error.value).toBe('');
+    expect(api.messages.value).toHaveLength(2);
+    expect(answer.mock.calls[0][1].context).toContain('碰后出七条最优：1向听');
+    expect(answer.mock.calls[0][1].game.phase).toBe('reaction');
+    expect(loadAdvice).not.toHaveBeenCalled();
+    scope.stop();
+  });
   it('asks directly using all candidates and freezes the snapshot across further turns', async () => {
     const {api,state,answer,loadAdvice,scope}=setup();
     api.draft.value='四筒和七条有什么区别'; await api.send();

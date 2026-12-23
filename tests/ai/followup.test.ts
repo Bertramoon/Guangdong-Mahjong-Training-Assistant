@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createGame } from '../../src/engine/game';
 import { getDiscardRecommendation } from '../../src/engine/advisor';
-import { captureSnapshot, compareDiscards, resolveQuestionTiles, answerQuestion, tileKey } from '../../src/ai/followup';
+import { captureSnapshot, compareDiscards, resolveQuestionTiles, answerQuestion, tileKey, countUnseenTiles } from '../../src/ai/followup';
 import type { DiscardEvaluation } from '../../src/engine/advisor';
 
 const ev = (value: number, values: number[]): DiscardEvaluation => ({
@@ -14,16 +14,39 @@ describe('followup evidence', () => {
   it('captures an independent public snapshot without opponents, real wall, seed or history', () => {
     const game = createGame(0, 54321);
     game.phase = 'discard';
-    game.melds[1] = [{ type: 'an_gang', tiles: [{ type: 'tong', value: 9, id: 135 }] }];
+    game.melds[1] = [{ type: 'an_gang', tiles: [0,1,2,3].map(id => ({ type: 'tong' as const, value: 9, id: 130+id })) }];
     const snapshot = captureSnapshot(game);
     expect(snapshot.game.hands.slice(1)).toEqual([[], [], []]);
     expect(snapshot.game.wall.every(t => t.id === -1)).toBe(true);
     expect(snapshot.game.seed).toBe(0);
     expect(snapshot.game.history).toEqual([]);
-    expect(snapshot.game.melds[1]).toEqual([]);
+    expect(snapshot.game.melds[1][0].tiles.map(t => t.id)).toEqual([-1,-1,-1,-1]);
+    expect(snapshot.context).toContain('暗杠九筒');
     const before = JSON.stringify(snapshot);
     game.hands[0][0].value = 99;
     expect(JSON.stringify(snapshot)).toBe(before);
+  });
+  it('counts unseen tiles from own hand, discards and visible melds without using hidden information', () => {
+    const game = createGame(0, 123);
+    game.hands[0] = [{ type:'tong', value:9, id:1 }];
+    game.hands[1] = [{ type:'tong', value:9, id:2 }];
+    game.discards = [[{type:'tong',value:9,id:3}],[],[],[]];
+    game.melds = [[], [{type:'peng',tiles:[{type:'tong',value:8,id:4},{type:'tong',value:8,id:5},{type:'tong',value:8,id:6}]}], [{type:'an_gang',tiles:[7,8,9,10].map(id=>({type:'tong' as const,value:7,id}))}], []];
+    const snapshot = captureSnapshot(game);
+    expect(countUnseenTiles(snapshot.game, {type:'tong',value:9})).toBe(2);
+    expect(countUnseenTiles(snapshot.game, {type:'tong',value:8})).toBe(1);
+    expect(countUnseenTiles(snapshot.game, {type:'tong',value:7})).toBe(0);
+    game.hands[1][0].value=8;
+    expect(countUnseenTiles(snapshot.game, {type:'tong',value:9})).toBe(2);
+  });
+  it('includes unseen counts for each candidate without changing its theoretical kinds', () => {
+    const game = createGame(0,123); game.hands[0]=[];
+    game.discards=[[{type:'tiao',value:1,id:1},{type:'tiao',value:1,id:2},{type:'tiao',value:1,id:3},{type:'tiao',value:1,id:4}],[],[],[]];
+    game.melds=[[],[],[],[]];
+    const comparison=compareDiscards([ev(4,[1,2]),ev(7,[2,3])],['tong-4','tong-7'],captureSnapshot(game).game)!;
+    expect(comparison.a.acceptanceTiles).toHaveLength(2);
+    expect(comparison.unseenA).toEqual([{type:'tiao',value:1,unseen:0},{type:'tiao',value:2,unseen:4}]);
+    expect(comparison.unseenB).toEqual([{type:'tiao',value:2,unseen:4},{type:'tiao',value:3,unseen:4}]);
   });
   it('computes both differences instead of assuming 6 vs 5 is one extra tile', () => {
     const comparison = compareDiscards([ev(4, [1,2,3,4,5,6]), ev(7, [3,4,5,7,8])], ['tong-4', 'tong-7'])!;
@@ -42,6 +65,7 @@ describe('followup evidence', () => {
   it('resolves Arabic and Chinese names, recommendation and followup references; rejects illegal tiles', () => {
     const evaluations = [ev(4, [1]),ev(7, [2])];
     expect(resolveQuestionTiles('四筒和7筒有什么区别', evaluations)).toEqual(['tong-4','tong-7']);
+    expect(resolveQuestionTiles('打四筒和打七筒的进张有哪些？共有和独有牌是什么？', evaluations)).toEqual(['tong-4','tong-7']);
     expect(resolveQuestionTiles('打四筒和打七筒各有多少进张？', evaluations)).toEqual(['tong-4','tong-7']);
     expect(resolveQuestionTiles('打四筒和打七筒各自的独有进张是什么？', evaluations)).toEqual(['tong-4','tong-7']);
     expect(resolveQuestionTiles('为什么不打四筒', evaluations, 'tong-7')).toEqual(['tong-7','tong-4']);

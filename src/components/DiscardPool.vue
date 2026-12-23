@@ -133,12 +133,15 @@ watch(() => props.discardEntries, () => {
 
 <style scoped>
 .discard-pool {
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
 }
 .discard-title { font-size: var(--font-xs); color: var(--color-text-muted); }
+.discard-grid-wrap { width: 100%; min-width: 0; }
 .discard-grid {
   display: flex;
   flex-wrap: wrap;

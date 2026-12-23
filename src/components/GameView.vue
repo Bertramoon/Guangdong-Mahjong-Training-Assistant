@@ -74,9 +74,9 @@
         <InfoDrawer v-model:open="drawerOpen" :tabs="drawerTabs" class="game-drawer">
           <template #ai>
             <AIAnalysisPanel v-model:draft="aiDraft" :result="aiResult" :loading="aiLoading" :error="aiError"
-              :snapshot="aiSnapshot" :comparison="aiComparison" :messages="aiMessages" :stale="aiStale"
+              :snapshot="aiSnapshot" :comparison="aiComparison" :comparison-source="aiComparisonSource" :messages="aiMessages" :pending-question="aiPendingQuestion" :failed-question="aiFailedQuestion" :error-kind="aiErrorKind" :stale="aiStale"
               :can-ask="aiCanAsk" :at-limit="aiAtLimit" :status="aiStatus"
-              @analyze="() => analyzeCurrentGame()" @send="sendQuestion" @cancel="cancelAI"
+              @analyze="() => analyzeCurrentGame()" @send="sendQuestion" @retry-question="retryQuestion" @cancel="cancelAI"
               @restart="restartAI" @settings="showSettings = true" />
           </template>
           <template #advice>
@@ -197,10 +197,10 @@ const showSettings = ref(false);
 const revealMode = ref(false);
 const aiConfig = ref<AIProviderConfig>(loadAIConfig());
 const {
-  result: aiResult, loading: aiLoading, error: aiError, draft: aiDraft,
-  snapshot: aiSnapshot, comparison: aiComparison, messages: aiMessages,
+  result: aiResult, loading: aiLoading, error: aiError, errorKind: aiErrorKind, draft: aiDraft, pendingQuestion: aiPendingQuestion, failedQuestion: aiFailedQuestion,
+  snapshot: aiSnapshot, comparison: aiComparison, comparisonSource: aiComparisonSource, messages: aiMessages,
   stale: aiStale, canAsk: aiCanAsk, atLimit: aiAtLimit, status: aiStatus,
-  analyze: analyzeCurrentGame, send: sendQuestion, cancel: cancelAI, restart: restartAI, reset: resetAI,
+  analyze: analyzeCurrentGame, send: sendQuestion, retryQuestion, cancel: cancelAI, restart: restartAI, reset: resetAI,
 } = useAIConversation(gameState, aiConfig, reactionAdvice);
 
 const seedInput = ref('');
