@@ -1,12 +1,22 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { nextTick } from 'vue';
 import AIAnalysisPanel from '../src/components/AIAnalysisPanel.vue';
 import { captureSnapshot, compareDiscards } from '../src/ai/followup';
 import { createGame } from '../src/engine/game';
 
 const base = { result: null, loading: false, error: '', draft: '', canAsk: true };
 describe('AI followup panel', () => {
+  it('starts a new analysis at the beginning of a long result', async () => {
+    const wrapper = mount(AIAnalysisPanel, { props: { ...base, loading: true } });
+    const content = wrapper.get('.ai-content').element as HTMLElement;
+    Object.defineProperty(content, 'scrollHeight', { value: 1000 });
+    content.scrollTop = 500;
+    await wrapper.setProps({ loading: false, result: { recommendation: '八万', reasoning: '分析理由' } });
+    await nextTick();
+    expect(content.scrollTop).toBe(0);
+  });
   it('quick questions fill the draft without firing a paid request', async () => {
     const wrapper = mount(AIAnalysisPanel, {props:base});
     await wrapper.get('[data-question="acceptance"]').trigger('click');

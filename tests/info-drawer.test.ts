@@ -40,4 +40,17 @@ describe('InfoDrawer', () => {
     await wrapper.find('.drawer-handle').trigger('click');
     expect(wrapper.emitted('update:open')).toEqual([[false]]);
   });
+
+  it('紧凑布局可放大 AI 分析，切换标签时还原', async () => {
+    const wrapper = mount(InfoDrawer, { props: { tabs, expandable: true } });
+    const button = wrapper.get('.drawer-expand');
+    expect(button.text()).toBe('放大分析');
+    await button.trigger('click');
+    expect(wrapper.emitted('update:expanded')).toEqual([[true]]);
+    await wrapper.setProps({ expanded: true });
+    expect(button.text()).toBe('还原牌桌');
+    await wrapper.findAll('.drawer-tab')[1].trigger('click');
+    expect(wrapper.emitted('update:expanded')).toEqual([[true], [false]]);
+    expect(wrapper.find('.drawer-expand').exists()).toBe(false);
+  });
 });
