@@ -29,7 +29,7 @@
         </div>
       </div>
 
-      <div class="game-row">
+      <div class="game-row" :class="{ 'game-row--ai-expanded': compact && aiExpanded }">
         <div class="compact-main">
           <GameBoard
             :hands="gameState.hands"
@@ -71,7 +71,7 @@
             @pass="playerPass"
           />
         </div>
-        <InfoDrawer v-model:open="drawerOpen" :tabs="drawerTabs" class="game-drawer">
+        <InfoDrawer v-model:open="drawerOpen" v-model:expanded="aiExpanded" :expandable="compact" :tabs="drawerTabs" class="game-drawer">
           <template #ai>
             <AIAnalysisPanel v-model:draft="aiDraft" :result="aiResult" :loading="aiLoading" :error="aiError"
               :snapshot="aiSnapshot" :comparison="aiComparison" :comparison-source="aiComparisonSource" :messages="aiMessages" :pending-question="aiPendingQuestion" :failed-question="aiFailedQuestion" :error-kind="aiErrorKind" :stale="aiStale"
@@ -208,6 +208,7 @@ const seedInput = ref('');
 // 手机横屏（矮视口）紧凑布局开关
 const compact = useMediaQuery('(orientation: landscape) and (max-height: 560px)');
 const drawerOpen = ref(true);
+const aiExpanded = ref(false);
 const drawerTabs = [
   { id: 'advice', label: '建议' },
   { id: 'ai', label: 'AI 分析' },
@@ -223,9 +224,14 @@ onMounted(() => {
     let exitArmed = false;
     let armTimer: ReturnType<typeof setTimeout> | undefined;
     await App.addListener('backButton', () => {
+      const resultOpen = (gameState.value?.phase === 'hu' || gameState.value?.phase === 'draw_end') && !revealMode.value;
+      if (aiExpanded.value && !showSettings.value && !resultOpen) {
+        aiExpanded.value = false;
+        return;
+      }
       const action = resolveBackAction({
         settingsOpen: showSettings.value,
-        gameResultOpen: (gameState.value?.phase === 'hu' || gameState.value?.phase === 'draw_end') && !revealMode.value,
+        gameResultOpen: resultOpen,
         revealMode: revealMode.value,
         exitArmed,
       });
@@ -320,8 +326,12 @@ function moveSelection(dir: -1 | 1) {
 
 /** 全局键盘快捷键 */
 function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && aiExpanded.value && !showSettings.value) {
+    aiExpanded.value = false;
+    return;
+  }
   const tag = (document.activeElement?.tagName || '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea') return;
+  if (tag === 'input' || tag === 'textarea' || tag === 'button' || tag === 'summary') return;
   const game = gameState.value;
   if (!game) return;
 
@@ -544,5 +554,34 @@ watch(
   width: 100%;
   max-height: none;
   height: 100%;
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .game-row--ai-expanded { flex-direction: column-reverse; }
+  .game-row--ai-expanded .compact-main { flex: 0 0 auto; }
+  .game-row--ai-expanded .compact-main .game-board { flex: 0 0 auto; }
+  .game-row--ai-expanded .compact-main :deep(.board-top),
+  .game-row--ai-expanded .compact-main :deep(.board-middle),
+  .game-row--ai-expanded .compact-main :deep(.action-panel) { display: none; }
+  .game-row--ai-expanded .game-drawer { flex: 1 1 0; width: 100%; }
+  .game-row--ai-expanded .game-drawer :deep(.drawer-tabs) { padding-top: 2px; }
+  .game-row--ai-expanded .game-drawer :deep(.drawer-tab),
+  .game-row--ai-expanded .game-drawer :deep(.drawer-expand) { min-height: 36px; }
+  .game-row--ai-expanded .game-drawer :deep(.drawer-pane) { padding: 2px 8px 4px; }
+  .game-row--ai-expanded .game-drawer :deep(.ai-analysis-panel) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 30%);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    column-gap: 12px;
+  }
+  .game-row--ai-expanded .game-drawer :deep(.ai-header),
+  .game-row--ai-expanded .game-drawer :deep(.ai-header + .ai-hint),
+  .game-row--ai-expanded .game-drawer :deep(.ai-snapshot),
+  .game-row--ai-expanded .game-drawer :deep(.ai-content) { grid-column: 1; }
+  .game-row--ai-expanded .game-drawer :deep(.ai-content) { grid-row: 4; min-height: 0; }
+  .game-row--ai-expanded .game-drawer :deep(.ai-composer) {
+    grid-column: 2; grid-row: 1 / 5; min-height: 0; overflow-y: auto;
+    border-top: 0; border-left: 1px solid var(--color-surface-border); padding: 0 0 0 10px;
+  }
 }
 </style>

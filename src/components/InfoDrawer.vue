@@ -13,6 +13,10 @@
         >
           {{ tab.label }}
         </button>
+        <button v-if="expandable && active === 'ai'" class="drawer-expand" type="button"
+          :aria-expanded="expanded" @click="expanded = !expanded">
+          {{ expanded ? '还原牌桌' : '放大分析' }}
+        </button>
       </div>
       <div class="drawer-body">
         <template v-for="tab in tabs" :key="tab.id">
@@ -33,14 +37,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 
 const props = defineProps<{
   tabs: readonly { id: string; label: string }[];
+  expandable?: boolean;
 }>();
 
 const open = defineModel<boolean>('open', { default: true });
+const expanded = defineModel<boolean>('expanded', { default: false });
 const active = ref<string>(props.tabs[0]?.id ?? '');
+watch([active, open, () => props.expandable], ([tab, isOpen, canExpand]) => {
+  if (tab !== 'ai' || !isOpen || !canExpand) expanded.value = false;
+});
 </script>
 
 <style scoped>
@@ -81,6 +90,20 @@ const active = ref<string>(props.tabs[0]?.id ?? '');
   border-color: var(--color-surface-border);
   color: var(--color-text-inverse);
 }
+.drawer-expand {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid var(--color-surface-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-gold);
+  font: inherit;
+  font-size: var(--font-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.drawer-expand:focus-visible { outline: 2px solid var(--color-info); outline-offset: -2px; }
 .drawer-body {
   flex: 1;
   min-height: 0;

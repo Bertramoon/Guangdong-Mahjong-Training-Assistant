@@ -88,7 +88,13 @@ function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); }
 }
 watch(() => props.pendingQuestion, (question) => { if (question) followBottom = true; });
-watch(() => [props.messages.length, props.pendingQuestion, props.loading, props.error], async () => {
+watch(() => [props.messages.length, props.pendingQuestion, props.loading, props.error, props.result] as const, async (current, previous) => {
+  if (current[4] && current[4] !== previous[4]) {
+    followBottom = true;
+    await nextTick();
+    if (contentArea.value) contentArea.value.scrollTop = 0;
+    return;
+  }
   if (!followBottom) return;
   await nextTick();
   if (contentArea.value) contentArea.value.scrollTop = contentArea.value.scrollHeight;
