@@ -7,6 +7,9 @@ import type { Tile, TileType } from './types';
 import { getDiscardRecommendation as mainDiscard, getReactionAnalysis as mainReaction } from './advisor';
 
 interface ReactionOptions { peng: boolean; mingGang: boolean }
+// Vue's reactive tile objects are proxies, which Worker.postMessage cannot clone.
+// Copy only the tile fields needed by the engine before crossing the boundary.
+const copyTile = (tile: Tile): Tile => ({ type: tile.type, value: tile.value, id: tile.id });
 
 let worker: Worker | null = null;
 let readyPromise: Promise<void> = Promise.resolve();
@@ -63,7 +66,12 @@ async function rpc(type: string, payload: Record<string, unknown>): Promise<unkn
       resolve: (v) => { clearTimeout(timer); resolve(v); },
       reject: (e) => { clearTimeout(timer); reject(e); },
     });
-    worker!.postMessage({ type, id, ...payload });
+    try { worker!.postMessage({ type, id, ...payload }); }
+    catch (error) {
+      const request = pending.get(id);
+      pending.delete(id);
+      request?.reject(error);
+    }
   });
 }
 
@@ -77,7 +85,7 @@ export async function discardRecommendation(
   await readyPromise;
   if (failed) return mainDiscard(hand, ghostType, ghostValue, meldCount, limit);
   try {
-    return (await rpc('discardRecommendation', { hand, ghostType, ghostValue, meldCount, limit })) as DiscardRecommendation;
+    return (await rpc('discardRecommendation', { hand: hand.map(copyTile), ghostType, ghostValue, meldCount, limit })) as DiscardRecommendation;
   } catch (err) {
     failed = true;
     console.warn('[向听worker] 出牌建议计算失败，回退主线程:', err);
@@ -96,7 +104,7 @@ export async function reactionAnalysis(
   await readyPromise;
   if (failed) return mainReaction(hand, tile, ghostType, ghostValue, meldCount, options);
   try {
-    return (await rpc('reactionAnalysis', { hand, tile, ghostType, ghostValue, meldCount, options })) as ReactionAnalysis;
+    return (await rpc('reactionAnalysis', { hand: hand.map(copyTile), tile: copyTile(tile), ghostType, ghostValue, meldCount, options: { peng: options.peng, mingGang: options.mingGang } })) as ReactionAnalysis;
   } catch (err) {
     failed = true;
     console.warn('[向听worker] 反应分析计算失败，回退主线程:', err);

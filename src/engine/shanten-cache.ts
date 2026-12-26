@@ -97,7 +97,7 @@ export async function hasCachedVersion(): Promise<boolean> {
 // --- 预计算生成（Web Worker） ---
 
 export async function generatePrecache(
-  onProgress?: (count: number) => void,
+  onProgress?: (count: number, total: number) => void,
 ): Promise<number> {
   clearSuitCache();
 
@@ -118,14 +118,18 @@ export async function generatePrecache(
         const now = Date.now();
         if (onProgress && now - lastReportTime >= 500) {
           lastReportTime = now;
-          onProgress(msg.progress);
+          onProgress(msg.progress, msg.total);
         }
       }
 
       if (msg.type === 'done') {
         worker.terminate();
-        if (onProgress) onProgress(msg.totalEntries);
+        if (onProgress) onProgress(msg.totalEntries, msg.totalEntries);
         resolve(msg.totalEntries);
+      }
+      if (msg.type === 'error') {
+        worker.terminate();
+        reject(new Error(`缓存计算失败: ${msg.message}`));
       }
     };
 
@@ -142,7 +146,7 @@ export async function generatePrecache(
 
 /** 确保缓存可用：从 IndexedDB 加载或触发预计算 */
 export async function ensureCache(
-  onProgress?: (count: number) => void,
+  onProgress?: (count: number, total: number) => void,
 ): Promise<number> {
   const stored = await loadFromIndexedDB();
   if (stored && stored.version === CURRENT_CACHE_VERSION && stored.entries.length > 0) {
@@ -154,7 +158,7 @@ export async function ensureCache(
 
 /** 强制重新生成缓存 */
 export async function refreshCache(
-  onProgress?: (count: number) => void,
+  onProgress?: (count: number, total: number) => void,
 ): Promise<number> {
   return generatePrecache(onProgress);
 }

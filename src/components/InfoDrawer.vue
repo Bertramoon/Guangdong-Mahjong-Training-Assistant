@@ -37,7 +37,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { watch } from 'vue';
 
 const props = defineProps<{
   tabs: readonly { id: string; label: string }[];
@@ -46,7 +46,8 @@ const props = defineProps<{
 
 const open = defineModel<boolean>('open', { default: true });
 const expanded = defineModel<boolean>('expanded', { default: false });
-const active = ref<string>(props.tabs[0]?.id ?? '');
+const active = defineModel<string>('active');
+if (!active.value) active.value = props.tabs[0]?.id ?? '';
 watch([active, open, () => props.expandable], ([tab, isOpen, canExpand]) => {
   if (tab !== 'ai' || !isOpen || !canExpand) expanded.value = false;
 });

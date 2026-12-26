@@ -1,7 +1,7 @@
 export interface AIProviderConfig {
-  endpoint: string;    // e.g. "https://api.openai.com"
+  endpoint: string;    // e.g. "https://api.deepseek.com"
   apiKey: string;
-  model: string;       // e.g. "gpt-4o-mini"
+  model: string;       // e.g. "deepseek-flash"
 }
 
 export interface AIResponse {

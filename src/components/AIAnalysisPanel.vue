@@ -7,6 +7,8 @@
     <p class="ai-hint">分析当前牌面会开启新讨论</p>
     <div v-if="snapshot" class="ai-snapshot" :class="{ 'ai-snapshot--old': stale }">
       <details><summary aria-label="查看讨论手牌"><strong>{{ stale ? '正在讨论此前局面' : '正在讨论当前局面' }} · 第 {{ snapshot.game.turnCount }} 轮</strong></summary><p>{{ snapshot.game.hands[0].map(tileLabel).join('、') }}</p></details>
+      <button v-if="stale && canSwitch" type="button" class="btn btn--ghost btn--sm" :disabled="loading"
+        @click="$emit('switch-question')">结束旧讨论，改问当前牌面</button>
     </div>
     <div class="ai-content" ref="contentArea" @scroll="rememberScroll">
       <div v-if="result" class="ai-result">
@@ -71,10 +73,10 @@ import DiscardComparisonView from './DiscardComparison.vue';
 const props = withDefaults(defineProps<{
   result: AnalysisResult | null; loading: boolean; error: string; errorKind?: 'analysis' | 'question' | '';
   snapshot?: AnalysisSnapshot | null; comparison?: DiscardComparison | null; comparisonSource?: 'analysis' | 'question';
-  messages?: AIMessage[]; pendingQuestion?: string; failedQuestion?: string; stale?: boolean; canAsk?: boolean; atLimit?: boolean; status?: string;
+  messages?: AIMessage[]; pendingQuestion?: string; failedQuestion?: string; stale?: boolean; canAsk?: boolean; atLimit?: boolean; status?: string; canSwitch?: boolean;
 }>(), { snapshot:null, comparison:null, comparisonSource:'question', messages:()=>[], pendingQuestion:'', failedQuestion:'', errorKind:'', stale:false, canAsk:false, atLimit:false, status:'' });
 const draft = defineModel<string>('draft', { default:'' });
-const emit = defineEmits<{ analyze:[]; send:[]; 'retry-question':[]; cancel:[]; restart:[]; settings:[] }>();
+const emit = defineEmits<{ analyze:[]; send:[]; 'retry-question':[]; 'switch-question':[]; cancel:[]; restart:[]; settings:[] }>();
 const contentArea = ref<HTMLElement | null>(null);
 let followBottom = true;
 function rememberScroll() {

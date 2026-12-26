@@ -3,10 +3,12 @@
   <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
     <div class="modal-card glass-panel glass-panel--strong">
       <h2>设置</h2>
+      <p class="setup-hint">AI 可选：默认推荐 DeepSeek，也可填写其他兼容 OpenAI Chat Completions 的服务地址、密钥和模型。没有 AI 也能对局并使用本地建议。</p>
+      <p class="setup-hint">测试会发送一条简短消息；分析时会向你配置的服务发送当前手牌和公开牌面。服务商可能收费，具体费用和数据处理方式请查看服务商说明。密钥保存在本设备浏览器中。</p>
 
       <label class="field">
         <span>API Endpoint</span>
-        <input v-model="localConfig.endpoint" type="text" placeholder="https://api.openai.com" />
+        <input v-model="localConfig.endpoint" type="text" placeholder="https://api.deepseek.com" />
       </label>
 
       <label class="field">
@@ -16,8 +18,12 @@
 
       <label class="field">
         <span>Model Name</span>
-        <input v-model="localConfig.model" type="text" placeholder="gpt-4o-mini" />
+        <input v-model="localConfig.model" type="text" placeholder="deepseek-flash" />
       </label>
+      <div class="connection-test">
+        <button class="btn btn--secondary btn--sm" type="button" :disabled="testing" @click="testConnection">{{ testing ? '测试中…' : '测试连接' }}</button>
+        <span v-if="testMessage" role="status">{{ testMessage }}</span>
+      </div>
 
       <label class="checkbox-field">
         <input v-model="localSettings.autoAnalysis" type="checkbox" />
@@ -66,8 +72,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue';
-import type { AIProviderConfig } from '../ai/provider';
+import { ref, watch, computed, onUnmounted } from 'vue';
+import { callAI, type AIProviderConfig } from '../ai/provider';
 import type { AppSettings } from '../storage/store';
 import { useShantenCache } from '../composables/useShantenCache';
 
@@ -84,6 +90,44 @@ const emit = defineEmits<{
 
 const localConfig = ref<AIProviderConfig>({ ...props.config });
 const localSettings = ref<AppSettings>({ ...props.settings });
+const testing = ref(false);
+const testMessage = ref('');
+let testController: AbortController | null = null;
+let testSequence = 0;
+function cancelTest() { testSequence++; testController?.abort(); testController = null; testing.value = false; }
+watch(localConfig, () => { cancelTest(); testMessage.value = ''; }, { deep: true });
+onUnmounted(cancelTest);
+
+async function testConnection() {
+  const config = { endpoint: localConfig.value.endpoint.trim(), apiKey: localConfig.value.apiKey.trim(), model: localConfig.value.model.trim() };
+  if (!config.endpoint || !config.apiKey || !config.model) { testMessage.value = '请先填写服务地址、API Key 和模型名称。'; return; }
+  try {
+    const url = new URL(config.endpoint);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error();
+  } catch { testMessage.value = '请输入有效的服务地址，例如 https://api.example.com。'; return; }
+  cancelTest();
+  const sequence = testSequence;
+  const controller = new AbortController();
+  testController = controller;
+  testing.value = true;
+  testMessage.value = '';
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 15000);
+  try {
+    const response = await callAI(config, [{ role: 'user', content: '请回复：连接成功' }], 0, 64, controller.signal, 'text');
+    if (sequence !== testSequence) return;
+    if (timedOut) testMessage.value = '连接超时，请检查地址和网络后重试。';
+    else if (response.error) {
+      const status = response.error.match(/^API error (\d{3}):/);
+      testMessage.value = status ? `连接失败（HTTP ${status[1]}），请检查密钥、模型和服务商配置。` : '连接失败，请检查地址、网络和浏览器跨域设置后重试。';
+    } else testMessage.value = '连接成功，可以保存设置。';
+  } catch {
+    if (sequence === testSequence) testMessage.value = timedOut ? '连接超时，请检查地址和网络后重试。' : '连接失败，请检查配置和网络。';
+  } finally {
+    clearTimeout(timer);
+    if (sequence === testSequence) { testing.value = false; testController = null; }
+  }
+}
 
 const { cacheStatus, cacheCount, refresh } = useShantenCache();
 
@@ -95,6 +139,8 @@ const cacheStatusText = computed(() => {
 });
 
 watch(() => props.show, (val) => {
+  cancelTest();
+  testMessage.value = '';
   if (val) {
     localConfig.value = { ...props.config };
     localSettings.value = { ...props.settings };
@@ -125,7 +171,11 @@ function onSave() {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
+.setup-hint { color: var(--color-text-inverse); font-size: var(--font-xs); line-height: 1.5; }
+.connection-test { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--color-text-inverse); font-size: var(--font-sm); }
 
 .modal-card h2 {
   margin: 0;

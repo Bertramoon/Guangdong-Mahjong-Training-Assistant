@@ -117,7 +117,8 @@ async function writeEntriesToDB(entries: [string, SuitResult][]): Promise<void> 
 
 self.onmessage = async (e: MessageEvent) => {
   if (e.data.type === 'generate') {
-    await generateAll();
+    try { await generateAll(); }
+    catch (error) { self.postMessage({ type: 'error', message: error instanceof Error ? error.message : String(error) }); }
   }
 };
 
@@ -149,7 +150,9 @@ async function generateAll(): Promise<void> {
   }
 
   // 在 Worker 线程写入 IndexedDB，不阻塞主线程
-  await writeEntriesToDB(allEntries);
+  // IndexedDB may be unavailable (private mode / storage denied). The in-memory
+  // batches are still usable for this session, so do not block starting a game.
+  try { await writeEntriesToDB(allEntries); } catch { /* Recompute next time. */ }
 
   self.postMessage({ type: 'done', totalEntries: allEntries.length });
 }

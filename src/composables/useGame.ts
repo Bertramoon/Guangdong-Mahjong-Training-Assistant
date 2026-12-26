@@ -1,4 +1,4 @@
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, getCurrentScope, onScopeDispose } from 'vue';
 import type { Ref } from 'vue';
 import type { GameState, Tile, TileType } from '../engine/types';
 import type { AppSettings } from '../storage/store';
@@ -17,13 +17,20 @@ import type { DiscardRecommendation, ReactionAnalysis } from '../engine/advisor'
 import { discardRecommendation, reactionAnalysis } from '../engine/compute-client';
 import { calculateFan, type FanContext, type FanResult } from '../engine/scoring';
 import { computeSettlement, type Settlement } from '../engine/settlement';
+import { captureDecision, type Choice, type Decision } from '../review/decision';
+import { captureLiveState, type LiveState } from '../review/live';
 
-export function useGame(settings: Ref<AppSettings>) {
+export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => void) {
   const gameState = ref<GameState | null>(null);
   const selectedTile = ref<Tile | null>(null);
   const gameLog = ref<string[]>([]);
   const isProcessing = ref(false);
   const dealerIndex = ref(0);
+  const decisions: Decision[] = [];
+  const liveStates: LiveState[] = [];
+  let practiced = false;
+  let disposed = false;
+  if (getCurrentScope()) onScopeDispose(() => { disposed = true; });
 
   const canHuNow = ref(false);
   const canJiaGangNow = ref(false);
@@ -33,8 +40,32 @@ export function useGame(settings: Ref<AppSettings>) {
   const highlightedTileIds = ref<number[]>([]);
   const lastHuResult = ref<FanResult | null>(null);
 
+  function record(game: GameState, choice: Choice) {
+    if (onPracticeChoice) {
+      if (!practiced) onPracticeChoice();
+      practiced = true;
+      return;
+    }
+    decisions.push(captureDecision(game, choice, canHuNow.value));
+    liveStates.push(captureLiveState(game, dealerIndex.value, highlightedTileIds.value));
+  }
+
+  /** A fresh practice table starts at a decision, without dealing or drawing. */
+  function startPractice(state: GameState, dealer: number, highlighted: number[], canHu: boolean) {
+    dealerIndex.value = dealer;
+    gameState.value = state;
+    highlightedTileIds.value = [...highlighted];
+    updateActions(state, canHu);
+    addLog('实战续练 · 从原局决策前开始，后续出牌可能不同。');
+    if (state.phase === 'reaction' && state.lastDiscard) {
+      addLog(`机器人${state.lastDiscardPlayer}打出: ${getTileName(state.lastDiscard)}`);
+    }
+  }
+
   // 出牌建议：在 Web Worker 中计算（非阻塞）。用 token 丢弃过期的异步结果。
   const discardAdvice = ref<DiscardRecommendation | null>(null);
+  const discardAdviceLoading = ref(false);
+  const discardAdviceError = ref(false);
   let discardAdviceToken = 0;
   watch(
     () => {
@@ -45,14 +76,18 @@ export function useGame(settings: Ref<AppSettings>) {
       return { hand: [...hand], ghostType: game.ghostType, ghostValue: game.ghostValue, meldCount: game.melds[0].length };
     },
     async (params) => {
-      if (!params) { discardAdvice.value = null; return; }
-      console.log('[diag] discardAdvice watcher 触发，请求出牌建议');
       const token = ++discardAdviceToken;
+      discardAdvice.value = null;
+      discardAdviceError.value = false;
+      discardAdviceLoading.value = !!params;
+      if (!params) return;
       try {
-        const result = await discardRecommendation(params.hand, params.ghostType, params.ghostValue, params.meldCount);
+        const result = await discardRecommendation(params.hand, params.ghostType, params.ghostValue, params.meldCount, 14);
         if (token === discardAdviceToken) discardAdvice.value = result;
       } catch {
-        if (token === discardAdviceToken) discardAdvice.value = null;
+        if (token === discardAdviceToken) discardAdviceError.value = true;
+      } finally {
+        if (token === discardAdviceToken) discardAdviceLoading.value = false;
       }
     },
     { immediate: true },
@@ -60,6 +95,7 @@ export function useGame(settings: Ref<AppSettings>) {
 
   // 反应分析：在 Web Worker 中计算（非阻塞）。用 token 丢弃过期的异步结果。
   const reactionAdvice = ref<ReactionAnalysis | null>(null);
+  const reactionAdviceLoading = ref(false);
   let reactionAdviceToken = 0;
   watch(
     () => {
@@ -75,8 +111,10 @@ export function useGame(settings: Ref<AppSettings>) {
       };
     },
     async (params) => {
-      if (!params) { reactionAdvice.value = null; return; }
       const token = ++reactionAdviceToken;
+      reactionAdvice.value = null;
+      reactionAdviceLoading.value = !!params;
+      if (!params) return;
       try {
         const result = await reactionAnalysis(
           params.hand, params.tile, params.ghostType, params.ghostValue, params.meldCount,
@@ -85,6 +123,8 @@ export function useGame(settings: Ref<AppSettings>) {
         if (token === reactionAdviceToken) reactionAdvice.value = result;
       } catch {
         if (token === reactionAdviceToken) reactionAdvice.value = null;
+      } finally {
+        if (token === reactionAdviceToken) reactionAdviceLoading.value = false;
       }
     },
     { immediate: true },
@@ -181,6 +221,8 @@ export function useGame(settings: Ref<AppSettings>) {
       dealerIndex.value = previous.winner;
     }
     let game = createGame(dealerIndex.value, seed);
+    decisions.length = 0;
+    liveStates.length = 0;
     // 庄家已有14张牌（初始发牌时已多摸一张），直接进入出牌阶段
     if (game.hands[game.currentPlayer].length === 14) {
       game = { ...game, phase: 'discard' as const };
@@ -204,6 +246,7 @@ export function useGame(settings: Ref<AppSettings>) {
   function selectTile(tile: Tile) {
     if (!gameState.value || gameState.value.currentPlayer !== 0) return;
     if (gameState.value.phase !== 'discard') return;
+    if (!gameState.value.hands[0].some(t => t.id === tile.id)) return;
     if (selectedTile.value?.id === tile.id) {
       selectedTile.value = null;
     } else {
@@ -218,6 +261,7 @@ export function useGame(settings: Ref<AppSettings>) {
 
     const tile = selectedTile.value;
     const next = discardPhase(game, tile);
+    record(game, { kind: 'discard', id: tile.id });
     addLog(`你打出: ${getTileName(tile)}`);
     gameState.value = next;
     selectedTile.value = null;
@@ -228,6 +272,7 @@ export function useGame(settings: Ref<AppSettings>) {
     // 否则机器人回合同步逻辑会在渲染前执行，造成点击后卡顿。
     if (next.phase === 'reaction') {
       setTimeout(() => {
+        if (disposed) return;
         handleRobotReactions(next)
           .then(() => autoPlayUntilPlayer())
           .catch(err => console.error('robot reactions error', err));
@@ -239,6 +284,8 @@ export function useGame(settings: Ref<AppSettings>) {
     const game = gameState.value;
     if (!game || !game.lastDiscard || game.phase !== 'reaction') return;
     const next = pengPhase(game, 0);
+    record(game, { kind: 'peng' });
+    highlightedTileIds.value = [];
     addLog(`你碰了: ${getTileName(game.lastDiscard)}`);
     gameState.value = next;
     updateActions(next, false);
@@ -248,6 +295,7 @@ export function useGame(settings: Ref<AppSettings>) {
     const game = gameState.value;
     if (!game || !game.lastDiscard || game.phase !== 'reaction') return;
     const afterGang = mingGangPhase(game, 0);
+    record(game, { kind: 'ming_gang' });
     addLog(`你明杠了: ${getTileName(game.lastDiscard)}`);
     // Gang: draw replacement tile then enter discard phase
     if (afterGang.phase === 'draw') {
@@ -267,6 +315,10 @@ export function useGame(settings: Ref<AppSettings>) {
     const game = gameState.value;
     if (!game || game.currentPlayer !== 0) return;
     const next = jiaGangPhase(game, type, value);
+    const tile = game.hands[0].find(t => t.type === type && t.value === value)!;
+    record(game, { kind: 'jia_gang', id: tile.id });
+    highlightedTileIds.value = next.hands[0].filter(t => !game.hands[0].some(old => old.id === t.id)).map(t => t.id);
+    selectedTile.value = null;
     addLog(`你加杠了: ${getTileName({ type, value, id: -1 })}`);
     gameState.value = next;
     updateActions(next);
@@ -277,6 +329,9 @@ export function useGame(settings: Ref<AppSettings>) {
     if (!game || game.currentPlayer !== 0 || game.phase !== 'discard') return;
     const oldIds = new Set(game.hands[0].map(t => t.id));
     const next = anGangPhase(game, type, value);
+    const tile = game.hands[0].find(t => t.type === type && t.value === value)!;
+    record(game, { kind: 'an_gang', id: tile.id });
+    selectedTile.value = null;
     addLog(`你暗杠了: ${getTileName({ type, value, id: -1 })}`);
     const newTile = next.hands[0].find(t => !oldIds.has(t.id));
     highlightedTileIds.value = newTile ? [newTile.id] : [];
@@ -288,6 +343,7 @@ export function useGame(settings: Ref<AppSettings>) {
     const game = gameState.value;
     if (!game || game.phase !== 'reaction') return;
     const next = passReaction(game, 0);
+    record(game, { kind: 'pass' });
     addLog('你选择过牌');
     gameState.value = next;
     highlightedTileIds.value = [];
@@ -317,6 +373,7 @@ export function useGame(settings: Ref<AppSettings>) {
       huContext(game, 0),
     );
     const next = { ...game, phase: 'hu' as const, winner: 0 };
+    record(game, { kind: 'hu' });
     addLog('你胡了！');
     gameState.value = next;
   }
@@ -440,7 +497,7 @@ export function useGame(settings: Ref<AppSettings>) {
       }
       await delay(500);
 
-      if (afterDraw.phase === 'draw_end' || afterDraw.phase === 'hu') return;
+      if (disposed || afterDraw.phase === 'draw_end' || afterDraw.phase === 'hu') return;
 
       // Check jiaGang
       if (robotShouldJiaGang(afterDraw.hands[player], afterDraw.melds[player])) {
@@ -537,6 +594,7 @@ export function useGame(settings: Ref<AppSettings>) {
 
   async function autoPlayUntilPlayer(): Promise<void> {
     while (
+      !disposed &&
       gameState.value &&
       gameState.value.currentPlayer !== 0 &&
       gameState.value.phase !== 'draw_end' &&
@@ -546,6 +604,7 @@ export function useGame(settings: Ref<AppSettings>) {
       await executeRobotTurn();
       await delay(300);
     }
+    if (disposed) return;
     if (gameState.value && gameState.value.currentPlayer === 0 && gameState.value.phase === 'draw') {
       const oldIds = new Set(gameState.value.hands[0].map(t => t.id));
       const next = drawPhase(gameState.value);
@@ -567,6 +626,9 @@ export function useGame(settings: Ref<AppSettings>) {
 
   return {
     gameState,
+    decisions,
+    liveStates,
+    startPractice,
     selectedTile,
     gameLog,
     isProcessing,
@@ -597,6 +659,9 @@ export function useGame(settings: Ref<AppSettings>) {
     playerHu,
     addLog,
     discardAdvice,
+    discardAdviceLoading,
+    discardAdviceError,
     reactionAdvice,
+    reactionAdviceLoading,
   };
 }

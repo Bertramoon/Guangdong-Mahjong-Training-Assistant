@@ -26,6 +26,8 @@
 
     <!-- Pass button -->
     <button v-if="showPass" class="btn btn--pass" @click="$emit('pass')">过</button>
+    <p v-if="showPass" class="action-help">碰后出牌；明杠后补牌再出牌；过牌让对局继续。</p>
+    <p v-else-if="showDiscard && !selectedTile" class="action-help">先选一张手牌，再点击出牌。</p>
   </div>
 </template>
 
@@ -72,6 +74,7 @@ const hasActions = computed(() => {
   flex-wrap: wrap;
   justify-content: center;
 }
+.action-help { flex-basis: 100%; margin: 0; text-align: center; color: var(--color-text-inverse); font-size: var(--font-xs); line-height: 1.3; }
 /* 颜色变体；基底 .btn 由全局 base.css 提供（统一形状/阴影/按压） */
 .btn--peng {
   background: linear-gradient(180deg, var(--color-peng) 0%, var(--color-peng-600) 100%);

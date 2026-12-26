@@ -58,10 +58,20 @@
         <span>种子号: {{ seed }}</span>
         <button class="btn btn--secondary btn--sm" @click="copySeed">{{ copied ? '已复制' : '复制' }}</button>
       </div>
+      <p v-if="practiceStep" class="practice-note">第 {{ practiceStep }} 步起的实战续练 · 原局结算已保留</p>
+      <button v-else class="btn btn--primary btn--lg" @click="$emit('review')">
+        {{ decisionCount ? '逐步复盘与练习 · ' + decisionCount + ' 步' : '历史复盘与练习' }}
+      </button>
       <div class="result-actions">
-        <button class="btn btn--primary btn--lg" @click="$emit('view-details')">查看对局情况</button>
-        <button class="btn btn--secondary btn--lg" @click="$emit('replay', seed)">重播本局</button>
-        <button class="btn btn--secondary btn--lg" @click="$emit('new-game')">再来一局</button>
+        <button class="btn btn--secondary" @click="$emit('view-details')">查看对局情况</button>
+        <template v-if="practiceStep">
+          <button class="btn btn--secondary" @click="$emit('retry')">重试这步</button>
+          <button class="btn btn--primary" @click="$emit('leave')">返回复盘</button>
+        </template>
+        <template v-else>
+          <button class="btn btn--secondary btn--lg" @click="$emit('replay', seed)">重播本局</button>
+          <button class="btn btn--secondary btn--lg" @click="$emit('new-game')">再来一局</button>
+        </template>
       </div>
     </div>
   </div>
@@ -81,12 +91,17 @@ const props = defineProps<{
   winner: number | null;
   turnCount: number;
   seed: number;
+  decisionCount?: number;
+  practiceStep?: number;
   huResult?: FanResult | null;
   settlement?: Settlement | null;
 }>();
 
 defineEmits<{
+  'retry': [];
+  'leave': [];
   'new-game': [];
+  'review': [];
   'view-details': [];
   'replay': [seed: number];
 }>();
@@ -99,7 +114,7 @@ const titleText = computed(() => {
   return `机器人${props.winner} 胡了`;
 });
 
-const detailText = computed(() => `总局数: ${props.turnCount} 轮`);
+const detailText = computed(() => props.turnCount ? `本局共 ${props.turnCount} 轮` : '开局胡牌');
 
 const fanDisplay = computed(() => {
   if (!props.huResult || props.winner === null || props.winner < 0) return null;
@@ -140,7 +155,10 @@ function formatDeltas(deltas: number[]): string {
   z-index: 100;
 }
 .result-card {
-  padding: var(--space-12) 60px;
+  max-width: 96vw;
+  max-height: 94vh;
+  overflow-y: auto;
+  padding: var(--space-6) clamp(10px, 4vw, 60px);
   text-align: center;
 }
 .result-title {
@@ -296,17 +314,24 @@ function formatDeltas(deltas: number[]): string {
   font-size: var(--font-md);
   color: var(--color-text-muted);
 }
+.practice-note { color: var(--color-gold); }
 .result-actions {
   display: flex;
+  margin-top: var(--space-4);
+  flex-wrap: wrap;
   gap: 12px;
   justify-content: center;
 }
 
 @media (orientation: landscape) and (max-height: 560px) {
   .result-card {
-    max-height: calc(100vh - 32px);
+    max-height: calc(100% - 16px);
     overflow-y: auto;
-    padding: var(--space-4) var(--space-6);
+    padding: var(--space-3) var(--space-6);
   }
+  .result-title, .result-detail, .horse-info, .balance-grid, .fan-info,
+  .settlement-info, .seed-info { margin-bottom: var(--space-2); }
+  .result-actions { margin-top: var(--space-2); }
+  .result-card .btn--lg { font-size: var(--font-md); padding: 8px 14px; }
 }
 </style>

@@ -1,7 +1,7 @@
 <template>
   <div class="player-hand">
     <div class="hand-label">{{ label }}</div>
-    <TransitionGroup name="deal" tag="div" class="hand-tiles">
+    <TransitionGroup name="deal" type="transition" tag="div" class="hand-tiles">
       <TileComponent
         v-for="tile in tiles"
         :key="tile.id"
@@ -45,6 +45,10 @@ defineEmits<{
 .hand-label {
   font-size: var(--font-md);
   color: var(--color-text-muted);
+}
+.hand-tiles :deep(.deal-leave-active) {
+  pointer-events: none;
+  animation: none;
 }
 .hand-tiles {
   display: flex;

@@ -7,13 +7,14 @@ export type CacheStatus = 'idle' | 'loading' | 'ready' | 'none';
 
 const cacheStatus = ref<CacheStatus>('idle');
 const cacheCount = ref(0);
+const cacheTotal = ref(0);
 
 export function useShantenCache() {
   async function loadCache(): Promise<void> {
     if (cacheStatus.value === 'loading') return;
     cacheStatus.value = 'loading';
     try {
-      const count = await ensureCache((n) => { cacheCount.value = n; });
+      const count = await ensureCache((n, total) => { cacheCount.value = n; cacheTotal.value = total; });
       cacheCount.value = count;
       cacheStatus.value = count > 0 ? 'ready' : 'none';
     } catch {
@@ -24,8 +25,9 @@ export function useShantenCache() {
   async function refresh(): Promise<void> {
     cacheStatus.value = 'loading';
     cacheCount.value = 0;
+    cacheTotal.value = 0;
     try {
-      const count = await refreshCache((n) => { cacheCount.value = n; });
+      const count = await refreshCache((n, total) => { cacheCount.value = n; cacheTotal.value = total; });
       cacheCount.value = count;
       cacheStatus.value = count > 0 ? 'ready' : 'none';
     } catch {
@@ -33,5 +35,5 @@ export function useShantenCache() {
     }
   }
 
-  return { cacheStatus, cacheCount, loadCache, refresh };
+  return { cacheStatus, cacheCount, cacheTotal, loadCache, refresh };
 }

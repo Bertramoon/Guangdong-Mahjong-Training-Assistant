@@ -1,12 +1,24 @@
 import type { AIProviderConfig } from '../ai/provider';
 import type { RobotDifficulty } from '../robot/difficulty';
 import { resolveRobotDifficulty } from '../robot/difficulty';
+import { validReview, type Review } from '../review/decision';
+import type { TileType } from '../engine/types';
 
 const KEYS = {
   AI_CONFIG: 'mahjong_ai_config',
   GAME_HISTORY: 'mahjong_game_history',
   SETTINGS: 'mahjong_settings',
+  TUTORIAL_SEEN: 'mahjong_tutorial_seen_v1',
 } as const;
+
+/** A storage failure should never prevent a player from opening or closing the guide. */
+export function hasSeenTutorial(): boolean {
+  try { return localStorage.getItem(KEYS.TUTORIAL_SEEN) === '1'; } catch { return false; }
+}
+
+export function markTutorialSeen(): void {
+  try { localStorage.setItem(KEYS.TUTORIAL_SEEN, '1'); } catch { /* Guide remains available without storage. */ }
+}
 
 export interface AppSettings {
   autoAnalysis: boolean;
@@ -23,17 +35,18 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 const DEFAULT_AI_CONFIG: AIProviderConfig = {
-  endpoint: 'https://api.openai.com',
+  endpoint: 'https://api.deepseek.com',
   apiKey: '',
-  model: 'gpt-4o-mini',
+  model: 'deepseek-flash',
 };
 
 export interface GameSummary {
   date: string;
   winner: number | null;
   turns: number;
-  ghostType: string;
+  ghostType: TileType;
   ghostValue: number;
+  review?: Review;
 }
 
 /** Save AI config */
@@ -43,9 +56,9 @@ export function saveAIConfig(config: AIProviderConfig): void {
 
 /** Load AI config (returns default if not found or parse error) */
 export function loadAIConfig(): AIProviderConfig {
-  const raw = localStorage.getItem(KEYS.AI_CONFIG);
-  if (!raw) return { ...DEFAULT_AI_CONFIG };
   try {
+    const raw = localStorage.getItem(KEYS.AI_CONFIG);
+    if (!raw) return { ...DEFAULT_AI_CONFIG };
     return { ...DEFAULT_AI_CONFIG, ...JSON.parse(raw) };
   } catch {
     return { ...DEFAULT_AI_CONFIG };
@@ -59,9 +72,9 @@ export function saveSettings(settings: AppSettings): void {
 
 /** Load app settings (returns default if not found) */
 export function loadSettings(): AppSettings {
-  const raw = localStorage.getItem(KEYS.SETTINGS);
-  if (!raw) return { ...DEFAULT_SETTINGS };
   try {
+    const raw = localStorage.getItem(KEYS.SETTINGS);
+    if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw);
     const settings: AppSettings = {
       ...DEFAULT_SETTINGS,
@@ -76,20 +89,55 @@ export function loadSettings(): AppSettings {
   }
 }
 
-/** Save game summary (prepend to history, max 20 entries) */
-export function saveGameSummary(summary: GameSummary): void {
-  const history = loadGameHistory();
-  history.unshift(summary);
-  localStorage.setItem(KEYS.GAME_HISTORY, JSON.stringify(history.slice(0, 20)));
+export const HISTORY_LIMIT = 20;
+
+function readSummary(item: GameSummary): GameSummary[] {
+  const maxValue = { wan: 9, tiao: 9, tong: 9, feng: 4, jian: 3 };
+  if (!item || typeof item.date !== 'string' || !Number.isFinite(Date.parse(item.date)) ||
+    ![null, -1, 0, 1, 2, 3].includes(item.winner) || !Number.isSafeInteger(item.turns) || item.turns < 0 ||
+    typeof item.ghostType !== 'string' || !Object.prototype.hasOwnProperty.call(maxValue, item.ghostType) ||
+    !Number.isInteger(item.ghostValue) || item.ghostValue < 1 || item.ghostValue > maxValue[item.ghostType]) return [];
+  const { date, winner, turns, ghostType, ghostValue, review } = item;
+  const summary: GameSummary = { date, winner, turns, ghostType, ghostValue };
+  if (review && validReview(review)) {
+    summary.review = { version: 1, seed: review.seed, steps: review.steps };
+    // Bad or missing continuation data must not disable the public step-by-step review.
+    if (Array.isArray(review.live) && review.live.length === review.steps.length) summary.review.live = review.live;
+  }
+  return [summary];
 }
 
-/** Load game history */
 export function loadGameHistory(): GameSummary[] {
-  const raw = localStorage.getItem(KEYS.GAME_HISTORY);
-  if (!raw) return [];
   try {
-    return JSON.parse(raw);
+    const history = JSON.parse(localStorage.getItem(KEYS.GAME_HISTORY) ?? '[]');
+    return Array.isArray(history) ? history.flatMap(readSummary).slice(0, HISTORY_LIMIT) : [];
   } catch {
     return [];
   }
+}
+
+export function saveGameHistory(history: GameSummary[]): boolean {
+  try {
+    localStorage.setItem(KEYS.GAME_HISTORY, JSON.stringify(history.slice(0, HISTORY_LIMIT)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function saveGameSummary(summary: GameSummary): boolean {
+  return saveGameHistory([summary, ...loadGameHistory()]);
+}
+
+/** Only advance this step. Another tab may have finished a game since the review opened. */
+export function recordPracticeAttempt(item: GameSummary, index: number): boolean {
+  const step = item.review?.steps[index];
+  if (!step) return false;
+  const history = loadGameHistory();
+  const match = history.find(g => g.date === item.date && g.review?.seed === item.review?.seed);
+  const stored = match?.review?.steps[index];
+  step.attempts = Math.max(stored?.attempts ?? 0, step.attempts) + 1;
+  if (!stored) return false;
+  stored.attempts = step.attempts;
+  return saveGameHistory(history);
 }
