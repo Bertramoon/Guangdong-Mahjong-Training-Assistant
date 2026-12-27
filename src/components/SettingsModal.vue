@@ -2,6 +2,7 @@
   <Transition name="modal">
   <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
     <div class="modal-card glass-panel glass-panel--strong">
+      <div class="modal-content">
       <h2>设置</h2>
       <p class="setup-hint">AI 可选：默认推荐 DeepSeek，也可填写其他兼容 OpenAI Chat Completions 的服务地址、密钥和模型。没有 AI 也能对局并使用本地建议。</p>
       <p class="setup-hint">测试会发送一条简短消息；分析时会向你配置的服务发送当前手牌和公开牌面。服务商可能收费，具体费用和数据处理方式请查看服务商说明。密钥保存在本设备浏览器中。</p>
@@ -60,6 +61,7 @@
         >
           {{ cacheStatus === 'loading' ? '缓存中...' : '刷新缓存' }}
         </button>
+      </div>
       </div>
 
       <div class="modal-buttons">
@@ -165,14 +167,21 @@ function onSave() {
 }
 
 .modal-card {
-  padding: var(--space-8);
   max-width: 420px;
   width: 90%;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
   max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+.modal-content {
+  padding: var(--space-8) var(--space-8) var(--space-4);
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
 }
 .setup-hint { color: var(--color-text-inverse); font-size: var(--font-xs); line-height: 1.5; }
 .connection-test { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--color-text-inverse); font-size: var(--font-sm); }
@@ -248,7 +257,9 @@ function onSave() {
   display: flex;
   gap: var(--space-3);
   justify-content: flex-end;
-  margin-top: var(--space-2);
+  flex-shrink: 0;
+  padding: var(--space-3) var(--space-8) var(--space-8);
+  border-top: 1px solid var(--color-surface-border);
 }
 
 .cache-field {
@@ -261,10 +272,16 @@ function onSave() {
 
 @media (orientation: landscape) and (max-height: 560px) {
   .modal-card {
-    max-height: calc(100vh - 32px);
-    overflow-y: auto;
+    max-height: calc(100% - 16px);
+  }
+  .modal-content {
     padding: var(--space-4);
     gap: var(--space-2);
+  }
+  .modal-buttons { padding: var(--space-2) var(--space-4); }
+  .modal-buttons .btn {
+    min-height: calc(44px / var(--stage-scale, 1));
+    min-width: calc(64px / var(--stage-scale, 1));
   }
 }
 </style>

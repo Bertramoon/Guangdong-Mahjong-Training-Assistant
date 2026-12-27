@@ -10,6 +10,21 @@ const valid = { endpoint: 'https://example.test', apiKey: 'test-key', model: 'te
 beforeEach(() => { api.call.mockReset(); });
 
 describe('AI 连接设置', () => {
+  it('滚动内容与操作按钮分离，保存修改且取消不保存', async () => {
+    const wrapper = mount(SettingsModal, { props: { show: true, config: valid, settings } });
+    expect(wrapper.get('.modal-content').find('.modal-buttons').exists()).toBe(false);
+    await wrapper.findAll('input[type="text"]')[1].setValue('new-model');
+    await wrapper.get('.modal-buttons .btn--primary').trigger('click');
+    expect(wrapper.emitted('save')?.[0]).toEqual([{ ...valid, model: 'new-model' }, settings]);
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    wrapper.unmount();
+    const cancelled = mount(SettingsModal, { props: { show: true, config: valid, settings } });
+    await cancelled.findAll('input[type="text"]')[1].setValue('not-saved');
+    await cancelled.get('.modal-buttons .btn--secondary').trigger('click');
+    expect(cancelled.emitted('save')).toBeUndefined();
+    expect(cancelled.emitted('close')).toHaveLength(1);
+    cancelled.unmount();
+  });
   it('信息不全时提示，且不会发送请求', async () => {
     const wrapper = mount(SettingsModal, { props: { show: true, config: { ...valid, apiKey: '' }, settings } });
     await wrapper.get('.connection-test button').trigger('click');

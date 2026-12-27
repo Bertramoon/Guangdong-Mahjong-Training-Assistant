@@ -661,8 +661,10 @@ watch(
   padding: 0 8px;
 }
 .game-container--compact .top-bar .btn {
-  padding: 2px 8px;
-  font-size: 12px;
+  min-width: calc(44px / var(--stage-scale, 1));
+  min-height: calc(44px / var(--stage-scale, 1));
+  padding: 4px 8px;
+  font-size: 14px;
 }
 .game-container--compact .ghost-badge,
 .game-container--compact .seed-badge {
