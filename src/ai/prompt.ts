@@ -1,6 +1,8 @@
 import type { GameState, MeldType, Tile, TileType } from '../engine/types';
 import type { DiscardRecommendation, ReactionAnalysis } from '../engine/advisor';
 import { getTileName } from '../engine/tile';
+import { RESERVED_HORSE_TILE_COUNT } from '../engine/game';
+import { remaining, visibleCounts, visibleText } from '../engine/visibility';
 
 const MELD_TYPE_NAMES: Record<MeldType, string> = {
   peng: '碰',
@@ -63,6 +65,7 @@ export function buildSystemPrompt(): string {
 
 ### 出牌阶段决策规则
 进张数统一指有效进张牌种数（单位：种，未扣除可见牌）：摸入后能降低本地算法向听数的牌种数量。它不等于剩余张数或实际摸牌概率，不得将每种固定4张视为实际库存。
+未见牌已扣除手牌、弃牌和可见碰杠，可能在对手手中或预留马牌中。不要把已见齐的牌举作还能摸到的例子。
 当用户提供了”算法计算的出牌建议TOP10”时，你的任务是：
 1. 从TOP10列表中选择最优的一个出牌，综合考虑向听数、进张数以及当前牌局情况（弃牌堆、副露）
 2. 如果TOP10中有向听数相同的选项，优先选择进张数更大的
@@ -95,6 +98,9 @@ export function buildUserPrompt(game: GameState, playerIndex: number, discardAdv
   const lines: string[] = [];
 
   // Current player's hand
+  const visible = visibleCounts(game, playerIndex);
+  const availability = (tiles: DiscardRecommendation['evaluations'][number]['acceptanceTiles']) =>
+    visibleText(remaining(visible, tiles));
   const handNames = game.hands[playerIndex].map(getTileName).join('、');
   lines.push(`你的手牌：${handNames}`);
   lines.push(describeHandStructure(game.hands[playerIndex], game.ghostType, game.ghostValue));
@@ -104,7 +110,7 @@ export function buildUserPrompt(game: GameState, playerIndex: number, discardAdv
   lines.push(`本局指定鬼牌（万能牌，每局共四张）：${ghostName}`);
 
   // Wall remaining
-  lines.push(`牌墙剩余：${game.wall.length}张`);
+  lines.push(`牌墙剩余：${game.wall.length}张，其中可摸${Math.max(0, game.wall.length - RESERVED_HORSE_TILE_COUNT)}张，预留马牌不参与摸牌`);
 
   // Current player's melds
   const playerMelds = game.melds[playerIndex];
@@ -155,7 +161,7 @@ export function buildUserPrompt(game: GameState, playerIndex: number, discardAdv
       const tileName = getTileName(e.discardTile);
       const waiting = e.waitingTiles.map(w => getTileName({ type: w.type, value: w.value, id: -1 })).join('、');
       const acceptance = e.acceptanceTiles.map(a => getTileName({ type: a.type, value: a.value, id: -1 })).join('、');
-      lines.push(`${i + 1}. 打${tileName}：向听数=${e.shanten}，进张数=${e.acceptanceCount}${e.shanten === 0 && waiting ? `，听牌：${waiting}` : ''}（进张：${acceptance}）`);
+      lines.push(`${i + 1}. 打${tileName}：向听数=${e.shanten}，进张数=${e.acceptanceCount}${e.shanten === 0 && waiting ? `，理论听牌：${waiting}` : ''}（进张：${acceptance}）。${availability(e.acceptanceTiles)}`);
     }
     lines.push(`\n请从以上10个建议中选择最优的一个出牌，给出你的决策。`);
   } else if (reactionAnalysis && game.phase === 'reaction') {
@@ -166,12 +172,12 @@ export function buildUserPrompt(game: GameState, playerIndex: number, discardAdv
     if (reactionAnalysis.pengResult) {
       const p = reactionAnalysis.pengResult;
       const accStr = p.acceptanceTiles.map(a => getTileName({ type: a.type, value: a.value, id: -1 })).join('、');
-      lines.push(`- 碰后出${getTileName(p.bestDiscard)}最优：${p.bestShanten}向听，进张数=${p.acceptanceCount}（进张：${accStr}）`);
+      lines.push(`- 碰后出${getTileName(p.bestDiscard)}最优：${p.bestShanten}向听，进张数=${p.acceptanceCount}（进张：${accStr}）。${availability(p.acceptanceTiles)}`);
     }
     if (reactionAnalysis.mingGangResult) {
       const m = reactionAnalysis.mingGangResult;
       const accStr = m.acceptanceTiles.map(a => getTileName({ type: a.type, value: a.value, id: -1 })).join('、');
-      lines.push(`- 明杠（摸牌前）：${m.shanten}向听，进张数=${m.acceptanceCount}（进张：${accStr}）`);
+      lines.push(`- 明杠（摸牌前）：${m.shanten}向听，进张数=${m.acceptanceCount}（进张：${accStr}）。${availability(m.acceptanceTiles)}`);
     }
     lines.push(`\n请根据以上碰杠分析，结合牌河和对手副露情况，判断是否应该碰/杠还是过牌。`);
   } else {

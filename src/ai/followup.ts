@@ -1,18 +1,18 @@
 import type { GameState, Tile, TileType } from '../engine/types';
 import type { AcceptanceTile, DiscardEvaluation, ReactionAnalysis } from '../engine/advisor';
 import { getTileName } from '../engine/tile';
+import { tileKey, visibleCounts, unseen, remaining, summarize, type UnseenTile } from '../engine/visibility';
+export { tileKey, type UnseenTile } from '../engine/visibility';
 import { buildSystemPrompt, buildUserPrompt } from './prompt';
 import { callAI, type AIMessage, type AIProviderConfig } from './provider';
 
 export interface AnalysisSnapshot { key: string; game: GameState; context: string }
-export interface UnseenTile { type: TileType; value: number; unseen: number }
 export interface DiscardComparison {
   unseenA?: UnseenTile[]; unseenB?: UnseenTile[];
   a: DiscardEvaluation; b: DiscardEvaluation;
   common: AcceptanceTile[]; onlyA: AcceptanceTile[]; onlyB: AcceptanceTile[];
 }
 export interface FollowupAnswer { content: string; comparison: DiscardComparison | null }
-export const tileKey = (tile: { type: TileType; value: number }) => `${tile.type}-${tile.value}`;
 export const tileLabel = (tile: { type: TileType; value: number }) => getTileName({ ...tile, id: -1 });
 
 // Keep only the ordinary player's knowledge, even when the app's reveal setting is enabled.
@@ -37,14 +37,7 @@ export function captureSnapshot(source: GameState, reaction?: ReactionAnalysis |
 
 // The current board reveals three tiles of a concealed kong, so its fourth tile's type is known too.
 export function countUnseenTiles(game: GameState, tile: { type: TileType; value: number }): number {
-  const matches = (t: Tile) => t.type === tile.type && t.value === tile.value;
-  const meldTiles = game.melds.flatMap((melds, player) => melds.flatMap(m => {
-    if (player === 0 || m.type !== 'an_gang') return m.tiles;
-    const visible = m.tiles[1];
-    return visible && m.tiles.length === 4 ? Array(4).fill(visible) as Tile[] : [];
-  }));
-  const known = [...game.hands[0], ...game.discards.flat(), ...meldTiles].filter(matches).length;
-  return Math.max(0, 4 - known);
+  return unseen(visibleCounts(game), tile);
 }
 
 export function compareDiscards(evaluations: DiscardEvaluation[], keys: string[], game?: GameState): DiscardComparison | null {
@@ -54,8 +47,8 @@ export function compareDiscards(evaluations: DiscardEvaluation[], keys: string[]
   if (!a || !b) return null;
   const left = new Set(a.acceptanceTiles.map(tileKey));
   const right = new Set(b.acceptanceTiles.map(tileKey));
-  const unseen = (entries: AcceptanceTile[]) => entries.map(t => ({ type: t.type, value: t.value, unseen: countUnseenTiles(game!, t) }));
-  return { a, b, common: a.acceptanceTiles.filter(t => right.has(tileKey(t))), onlyA: a.acceptanceTiles.filter(t => !right.has(tileKey(t))), onlyB: b.acceptanceTiles.filter(t => !left.has(tileKey(t))), ...(game ? { unseenA: unseen(a.acceptanceTiles), unseenB: unseen(b.acceptanceTiles) } : {}) };
+  const counts = game && visibleCounts(game);
+  return { a, b, common: a.acceptanceTiles.filter(t => right.has(tileKey(t))), onlyA: a.acceptanceTiles.filter(t => !right.has(tileKey(t))), onlyB: b.acceptanceTiles.filter(t => !left.has(tileKey(t))), ...(counts ? { unseenA: remaining(counts, a.acceptanceTiles), unseenB: remaining(counts, b.acceptanceTiles) } : {}) };
 }
 
 function tileMentions(text: string): { key: string; role: 'discard' | 'incoming' | 'unknown' }[] {
@@ -114,7 +107,7 @@ export function resolveQuestionTiles(question: string, evaluations: DiscardEvalu
   const explicit = [...new Set(mentions.filter(m => m.role === 'discard' || (m.role === 'unknown' && comparisonIntent(question))).map(m => m.key))];
   const legal = new Set(evaluations.map(e => tileKey(e.discardTile)));
   if (explicit.some(key => !legal.has(key))) {
-    throw new Error('所提方案不是此局面的合法出牌（可能不在手牌中或是鬼牌），请确认牌名。');
+    throw new Error('请确认这张牌在手中。鬼牌能代替其他牌补成牌组，教练默认保留，不比较打出鬼牌的方案。');
   }
   const candidates = explicit.filter(key => legal.has(key));
   if (candidates.length > 2) throw new Error('一次请选择两种出牌进行比较。');
@@ -155,7 +148,14 @@ export async function answerQuestion(
   config: AIProviderConfig, snapshot: AnalysisSnapshot, evaluations: DiscardEvaluation[],
   history: AIMessage[], question: string, comparison: DiscardComparison | null, signal?: AbortSignal,
 ): Promise<FollowupAnswer> {
-  const evidence = evaluations.map(e => ({ key: tileKey(e.discardTile), discard: tileLabel(e.discardTile), shanten: e.shanten, acceptanceKinds: e.acceptanceTiles.map(tileLabel), acceptanceCount: e.acceptanceTiles.length, unseen: e.acceptanceTiles.map(t => ({ tile: tileLabel(t), count: countUnseenTiles(snapshot.game, t) })) }));
+  const visible = visibleCounts(snapshot.game);
+  const evidence = evaluations.map(e => {
+    const items = remaining(visible, e.acceptanceTiles);
+    const { kinds, total } = summarize(items);
+    return { key: tileKey(e.discardTile), discard: tileLabel(e.discardTile), shanten: e.shanten,
+      acceptanceKinds: e.acceptanceTiles.map(tileLabel), acceptanceCount: items.length,
+      unseenKinds: kinds, unseenTotal: total, unseen: items.map(t => ({ tile: tileLabel(t), count: t.unseen })) };
+  });
   const describeKinds = (tiles: AcceptanceTile[]) => ({ count: tiles.length, kinds: tiles.map(tileLabel) });
   const comparisonEvidence = comparison ? {
     a: evidence.find(e => e.key === tileKey(comparison.a.discardTile)),
@@ -165,7 +165,7 @@ export async function answerQuestion(
   const reaction = snapshot.game.phase === 'reaction';
   const system = buildSystemPrompt().split('### 出牌阶段决策规则')[0] + `
 ### 追问任务
-直接回答玩家问题，并结合下方同一冻结局面的本地证据。有效进张单位是种，未扣除可见牌。
+直接回答玩家问题，并结合下方同一冻结局面的本地证据。理论进张单位是种，未扣除可见牌。unseenKinds 是仍有未见牌的种数，unseenTotal 是这些牌的未见总张数。已见齐的牌不能再摸到。
 用户要求总结“刚才”“上一条”或“上一个回答”时，必须只总结对话中紧邻当前问题之前的最后一条 AI 回答，不能总结更早的话题。
 ${reaction ? '当前是碰、明杠或过牌的反应决策，不是出牌阶段。根据局面中提供的碰杠分析回答；如果没有相应本地数据，明确说明无法精确比较，不要编造。' : '所有合法候选均已计算；数值与具体进张必须引用本地结果，不自行修改。共有及独有牌种由程序展示。'}
 对比中的 count 是程序已算好的牌种数，直接引用，不重新数牌或按进张总数之差猜测共有及独有种数。已有明确本地对比时，详细进张与未见张数已在界面列出；不要重复逐项抄写或概括“其余都是几张”，优先解释方案差异，涉及具体牌名与数字时逐项核对本地证据，不得把一种牌说成另一种。

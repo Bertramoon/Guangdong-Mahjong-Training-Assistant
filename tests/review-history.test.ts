@@ -37,6 +37,23 @@ function summary(n: number): GameSummary {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('局后复盘快照', () => {
+  it('旧版次数继续累加，刷新保留最近十次实答，损坏的答案单独丢弃', () => {
+    const game = fixture(range(0, 14));
+    const item = { ...summary(1), review: reviewFor(game, { kind: 'discard', id: 0 }) };
+    item.review.steps[0].attempts = 1;
+    saveGameSummary(item);
+    for (let id = 0; id < 12; id++) {
+      expect(recordPracticeAttempt(item, 0, { mode: 'blind', choice: { kind: 'discard', id }, at: id + 1 })).toBe(true);
+    }
+    const stored = loadGameHistory()[0];
+    const step = stored.review!.steps[0];
+    expect(step.attempts).toBe(13);
+    expect(step.recent!.map(a => a.at)).toEqual(range(3, 10));
+    step.recent![3].choice = { kind: 'discard', id: 100 };
+    saveGameHistory([stored]);
+    expect(loadGameHistory()[0].review!.steps[0].recent).toHaveLength(9);
+  });
+
   it('实战提交碰牌和出牌时依次记录操作前的牌面，同种子重开不改变已归档的记录', () => {
     vi.useFakeTimers();
     try {

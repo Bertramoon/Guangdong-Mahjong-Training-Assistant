@@ -33,11 +33,19 @@
         <p v-if="answer || selected !== null"><strong>{{ answer ? '这次练习' : '试选' }} · {{ describeChoice(current) }}</strong>　原局 · {{ describeChoice(step.choice) }}</p>
         <p v-else><strong>原局 · {{ describeChoice(step.choice) }}</strong></p>
         <p v-if="step.canHu && current.kind !== 'hu'">这手牌已经可以自摸，继续打会放弃这次胡牌机会。</p>
-        <p>{{ change }}{{ feedback(current, ghost, analysis) }}</p>
+        <p>{{ change }}{{ feedback(current, ghost, analysis, visible) }}</p>
+        <p v-if="answer && previous">上次{{ previous.mode === 'live' ? '续练' : '盲练' }} · {{ describeChoice(previous.choice) }}。{{ previousChange }}</p>
         <p v-if="!analysis" role="status">正在计算当时的牌效…</p>
         <p v-else-if="analysis.failed" role="status">暂时无法估计牌效，仍可回顾操作和重练。</p>
       </div>
-      <ReactionAdvisor v-if="offered" review :analysis="analysis?.reaction ?? null" :loading="!analysis"
+      <details v-if="step.recent?.length" class="attempts">
+        <summary>练习记录 · 最近 {{ step.recent.length }} 次</summary>
+        <p v-for="(a, i) in [...step.recent].reverse()" :key="i">
+          {{ new Date(a.at).toLocaleString('zh-CN') }} · {{ a.mode === 'live' ? '续练' : '盲练' }} · {{ describeChoice(a.choice) }}
+          <template v-if="evaluationFor(a.choice, analysis)"> · {{ evaluationFor(a.choice, analysis)?.shanten }} 向听 · 理论 {{ evaluationFor(a.choice, analysis)?.acceptanceCount }} 种</template>
+        </p>
+      </details>
+      <ReactionAdvisor v-if="offered" review :visible="visible" :analysis="analysis?.reaction ?? null" :loading="!analysis"
         :ghost-type="ghost.type" :ghost-value="ghost.value"
         :discarded-tile="offered" :can-peng="options.some(o => o.kind === 'peng')"
         :can-ming-gang="options.some(o => o.kind === 'ming_gang')" />
@@ -48,15 +56,12 @@
           <strong>{{ describeChoice(row.choice) }}</strong>
           <div v-if="row.ev">
             {{ row.ev.shanten }} 向听{{ row.ev.shanten === 0 ? '（预计听牌）' : '' }} · {{ row.ev.acceptanceCount }} 种进张
-            <details v-if="row.ev.acceptanceCount">
-              <summary>进张牌名</summary>
-              {{ row.ev.acceptanceTiles.map(t => getTileName({ ...t, id: -1 })).join('、') }}
-            </details>
+            <AcceptanceInfo :visible="visible" :tiles="row.ev.acceptanceTiles" />
           </div>
           <span v-else>{{ feedback(row.choice, ghost, analysis) || '暂无估计' }}</span>
         </div>
         <p v-for="o in alternatives" :key="describeChoice(o)">也可以{{ describeChoice(o) }}。{{ feedback(o, ghost, analysis) }}</p>
-        <p class="limit">向听数越小，预计越接近听牌。同向听时优先看进张种数。未扣除已见牌，也未考虑十三幺、番数和防守。牌效不代表胜率。</p>
+        <p class="limit">向听数越小，预计越接近听牌。同向听时按理论进张种数排序，未见牌另列。未考虑十三幺、番数和防守。牌效不代表胜率。</p>
       </template>
     </template>
   </section>
@@ -70,12 +75,28 @@ import { actionNames, describeChoice, scenario, tileById, type Choice, type Deci
 import { evaluationFor, feedback, type Analysis } from '../review/coach';
 import TileComponent from './TileComponent.vue';
 import ReactionAdvisor from './ReactionAdvisor.vue';
+import AcceptanceInfo from './AcceptanceInfo.vue';
+import { visibleCounts } from '../engine/visibility';
 
 const props = defineProps<{ step: Decision; ghost: Tile; analysis?: Analysis; blind: boolean; answer: Choice | null }>();
 const emit = defineEmits<{ answer: [choice: Choice] }>();
 // Parent keys the component by decision and exercise round.
 const { hand, offered, melds, options } = scenario(props.step);
+const visible = visibleCounts({
+  hands: [hand], discards: props.step.discards.map(row => row.map(tileById)),
+  melds: props.step.melds.map(row => row.map(m => ({ type: m.type, tiles: m.ids.map(tileById) }))),
+});
 const selected = ref<number | null>(null);
+const previous = props.step.recent?.slice(-1)[0];
+const previousChange = computed(() => {
+  const before = previous && evaluationFor(previous.choice, props.analysis);
+  const after = props.answer && evaluationFor(props.answer, props.analysis);
+  if (!before || !after) return '';
+  const distance = after.shanten - before.shanten;
+  if (distance) return `这次比上次${distance > 0 ? '多' : '少'} ${Math.abs(distance)} 向听。`;
+  const diff = after.acceptanceCount - before.acceptanceCount;
+  return diff ? `同向听，这次比上次${diff > 0 ? '多' : '少'}留 ${Math.abs(diff)} 种理论进张。` : '两次选择的牌效同分。';
+});
 const meldName = (m: Decision['melds'][number][number]) => actionNames[m.type] + getTileName(tileById(m.ids[0]));
 const current = computed<Choice>(() => props.answer ?? (selected.value === null
   ? props.step.choice : { kind: 'discard', id: selected.value }));

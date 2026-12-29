@@ -17,7 +17,7 @@ let failed = false;
 let nextId = 0;
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
 
-/** 创建常驻 worker 并等待其加载向听缓存。幂等。worker 不可用时置 failed，调用方走主线程兜底。 */
+/** 等待常驻 worker 可以接收请求，缓存独立加载。不可用时由主线程兜底。 */
 export function initComputeWorker(): Promise<void> {
   if (worker || failed) return readyPromise;
   try {
@@ -83,7 +83,7 @@ export async function discardRecommendation(
   limit: number = 10,
 ): Promise<DiscardRecommendation> {
   await readyPromise;
-  if (failed) return mainDiscard(hand, ghostType, ghostValue, meldCount, limit);
+  if (!worker || failed) return mainDiscard(hand, ghostType, ghostValue, meldCount, limit);
   try {
     return (await rpc('discardRecommendation', { hand: hand.map(copyTile), ghostType, ghostValue, meldCount, limit })) as DiscardRecommendation;
   } catch (err) {
@@ -102,7 +102,7 @@ export async function reactionAnalysis(
   options: ReactionOptions,
 ): Promise<ReactionAnalysis> {
   await readyPromise;
-  if (failed) return mainReaction(hand, tile, ghostType, ghostValue, meldCount, options);
+  if (!worker || failed) return mainReaction(hand, tile, ghostType, ghostValue, meldCount, options);
   try {
     return (await rpc('reactionAnalysis', { hand: hand.map(copyTile), tile: copyTile(tile), ghostType, ghostValue, meldCount, options: { peng: options.peng, mingGang: options.mingGang } })) as ReactionAnalysis;
   } catch (err) {

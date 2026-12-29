@@ -1,6 +1,6 @@
 <template>
   <GameView v-if="branch" :key="run" :start-at="branch.start" @retry="run++"
-    @leave="leavePractice" @practiced="recordPractice(branch.item, branch.index)" />
+    @leave="leavePractice" @practiced="recordPractice(branch.item, branch.index, $event, 'live')" />
   <div v-show="!branch" ref="table" class="game-view">
     <div v-if="!gameState" class="start-screen" :inert="showTutorial">
       <h1>广东麻将训练助手</h1>
@@ -18,19 +18,17 @@
           @keyup.enter="handleStart"
         />
         <p v-if="seedError" id="seed-error" class="start-message start-error" role="alert">{{ seedError }}</p>
-        <button class="btn btn--primary btn--lg" :disabled="!initialized || starting" @click="handleStart">
-          {{ starting ? '开局中…' : initialized ? '开始新游戏' : '准备中…' }}
+        <button class="btn btn--primary btn--lg" @click="handleStart">
+          开始新游戏
         </button>
-        <p v-if="!initialized" class="start-message" role="status">
-          <template v-if="cacheTotal && cacheCount >= cacheTotal">正在保存准备结果，请稍候…</template>
-          <template v-else-if="cacheTotal">首次准备牌效计算：{{ Math.floor(cacheCount / cacheTotal * 100) }}%。可以先看看新手引导。</template>
-          <template v-else>正在准备牌效计算，首次使用可能需要一些时间。可以先看看新手引导。</template>
+        <p v-if="cacheStatus === 'loading'" class="start-message" role="status">
+          正在后台准备牌效数据<span v-if="cacheTotal">（{{ Math.floor(cacheCount / cacheTotal * 100) }}%）</span>，可以直接开局。
         </p>
-        <p v-else-if="starting" class="start-message" role="status">正在加载牌效数据，请稍候…</p>
         <p v-else-if="cacheStatus === 'none'" class="start-message">牌效数据未能预先准备，仍可开始游戏，首次计算可能较慢。</p>
         <div class="start-links">
           <button class="btn btn--secondary" type="button" @click="openTutorial">新手引导与规则</button>
           <button class="btn btn--secondary" type="button" @click="reviewMode = 'history'">复盘与练习</button>
+          <button class="btn btn--secondary" type="button" @click="reviewMode = 'growth'">我的进步</button>
         </div>
       </div>
     </div>
@@ -110,10 +108,10 @@
           <template #advice>
             <DiscardAdvisorVue v-if="discardAdvice && gameState.phase === 'discard' && gameState.currentPlayer === 0"
               v-model:candidates-open="candidatesOpen"
-              :evaluations="discardAdvice.evaluations" :selected-tile="selectedTile" :can-hu="canHuNow"
+              :evaluations="discardAdvice.evaluations" :hand="gameState.hands[0]" :visible="visible" :selected-tile="selectedTile" :can-hu="canHuNow"
               :ghost-type="gameState.ghostType" :ghost-value="gameState.ghostValue" :ask-hint="askHint" @choose="chooseAdviceTile" @ask="askAboutAdvice" />
             <ReactionAdvisorVue v-else-if="gameState.phase === 'reaction' && gameState.currentPlayer === 0 && gameState.lastDiscardPlayer !== 0 && gameState.lastDiscard"
-              :analysis="reactionAdvice" :loading="reactionAdviceLoading" :discarded-tile="gameState.lastDiscard"
+              :visible="visible" :analysis="reactionAdvice" :loading="reactionAdviceLoading" :discarded-tile="gameState.lastDiscard"
               :ghost-type="gameState.ghostType" :ghost-value="gameState.ghostValue"
               :can-peng="canPeng(gameState.hands[0], gameState.lastDiscard)" :can-ming-gang="canMingGang(gameState.hands[0], gameState.lastDiscard)" />
             <p v-else-if="discardAdviceLoading" class="drawer-empty" role="status">正在分析这手牌…</p>
@@ -159,20 +157,21 @@
       @save="onSaveSettings"
     />
     <BeginnerTutorial v-if="showTutorial" @close="closeTutorial" />
-    <GameReview v-if="reviewMode" :latest="reviewMode === 'latest'" :history="history" :paused="!!branch" @play="playFrom"
-      :saved="historySaved" :ready="gameReadyPromise" @close="reviewMode = null" @practice="recordPractice" />
+    <GameReview v-if="reviewMode" :growth="reviewMode === 'growth'" :latest="reviewMode === 'latest'" :history="history" :paused="!!branch" @play="playFrom"
+      :saved="historySaved" @close="reviewMode = null" @practice="recordPractice" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import type { restoreLiveState } from '../review/live';
+import type { Attempt, Choice } from '../review/decision';
 import { useGame } from '../composables/useGame';
 import { useShantenCache } from '../composables/useShantenCache';
 import { initComputeWorker } from '../engine/compute-client';
-import { hasCachedVersion } from '../engine/shanten-cache';
 import { canPeng, canMingGang } from '../engine/meld';
 import { getTileName } from '../engine/tile';
+import { visibleCounts } from '../engine/visibility';
 import type { Tile } from '../engine/types';
 import AIAnalysisPanel from './AIAnalysisPanel.vue';
 import SettingsModal from './SettingsModal.vue';
@@ -199,7 +198,7 @@ import { hasSeenTutorial, markTutorialSeen } from '../storage/store';
 type Restored = NonNullable<ReturnType<typeof restoreLiveState>>;
 type PracticeStart = Restored & { number: number; canHu: boolean };
 const props = defineProps<{ startAt?: PracticeStart }>();
-const emit = defineEmits<{ leave: []; retry: []; practiced: [] }>();
+const emit = defineEmits<{ leave: []; retry: []; practiced: [choice: Choice] }>();
 // Each attempt gets a fresh table. The original game, AI discussion and review stay mounted.
 const branch = shallowRef<{ item: GameSummary; index: number; start: PracticeStart } | null>(null);
 const run = ref(0);
@@ -244,16 +243,11 @@ const {
   discardAdviceError,
   reactionAdvice,
   reactionAdviceLoading,
-} = useGame(appSettings, props.startAt ? () => emit('practiced') : undefined);
+} = useGame(appSettings, props.startAt ? choice => emit('practiced', choice) : undefined);
 
 const { loadCache, cacheStatus, cacheCount, cacheTotal } = useShantenCache();
+const visible = computed(() => gameState.value ? visibleCounts(gameState.value) : undefined);
 
-// 游戏就绪门控：持久化缓存存在时按钮立即亮起（hasCachedVersion 毫秒级探测），整份缓存在后台载入。
-// 主线程兜底为 O(1) 缓存命中；真正开局前 handleStart 会 await gameReadyPromise 确保 Map 已填满。
-// 计算常驻 worker 后台初始化，ready 前的请求自动回退主线程 O(1) 命中。
-let gameReadyPromise: Promise<void> = Promise.resolve();
-const initialized = ref(false);
-const starting = ref(false);
 const showTutorial = ref(false);
 let tutorialTrigger: HTMLElement | null = null;
 
@@ -275,11 +269,9 @@ onMounted(() => {
     return;
   }
   if (!hasSeenTutorial()) openTutorial();
-  gameReadyPromise = loadCache();
-  // 持久化缓存已存在 → 立即亮起按钮；无缓存 → 仍由 gameReadyPromise 完成后置 true（显示"准备中…"直至预计算结束）。
-  hasCachedVersion().then(exists => { if (exists) initialized.value = true; });
-  gameReadyPromise.then(() => { initialized.value = true; });
-  gameReadyPromise.then(() => initComputeWorker());
+  // 当前手牌可按需计算，不依赖全量缓存准备进度。
+  void initComputeWorker();
+  void loadCache();
 });
 
 onUnmounted(() => {
@@ -287,11 +279,11 @@ onUnmounted(() => {
 });
 
 const showSettings = ref(false);
-const reviewMode = ref<'history' | 'latest' | null>(null);
+const reviewMode = ref<'history' | 'latest' | 'growth' | null>(null);
 const history = ref<GameSummary[]>(props.startAt ? [] : loadGameHistory());
 const historySaved = ref(true);
-function recordPractice(item: GameSummary, index: number) {
-  if (!recordPracticeAttempt(item, index)) historySaved.value = false;
+function recordPractice(item: GameSummary, index: number, choice: Choice, mode: Attempt['mode'] = 'blind') {
+  if (!recordPracticeAttempt(item, index, { choice, mode, at: Date.now() })) historySaved.value = false;
 }
 const revealMode = ref(false);
 const aiConfig = ref<AIProviderConfig>(loadAIConfig());
@@ -404,8 +396,8 @@ onMounted(() => {
   })();
 });
 
-async function handleStart() {
-  if (!initialized.value || starting.value) return;
+function handleStart() {
+  if (gameState.value) return;
   const trimmed = seedInput.value.trim();
   const seed = trimmed ? Number(trimmed) : undefined;
   if (trimmed && (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(seed) || seed! <= 0)) {
@@ -414,14 +406,8 @@ async function handleStart() {
   }
   seedError.value = '';
   seedInput.value = '';
-  starting.value = true;
-  try {
-    await gameReadyPromise;
-    resetAI();
-    startGameAndAutoPlay(seed);
-  } finally {
-    starting.value = false;
-  }
+  resetAI();
+  void startGameAndAutoPlay(seed);
 }
 
 function onSaveSettings(config: AIProviderConfig, settings: AppSettings) {
@@ -431,19 +417,17 @@ function onSaveSettings(config: AIProviderConfig, settings: AppSettings) {
   saveSettings(settings);
 }
 
-async function handleNewGame() {
+function handleNewGame() {
   resetAI();
   revealMode.value = false;
   seedInput.value = '';
-  await gameReadyPromise;
-  startGameAndAutoPlay();
+  void startGameAndAutoPlay();
 }
 
-async function handleReplay(seed: number) {
+function handleReplay(seed: number) {
   resetAI();
   revealMode.value = false;
-  await gameReadyPromise;
-  startGameAndAutoPlay(seed, false);
+  void startGameAndAutoPlay(seed, false);
 }
 
 /** 按日志内容着色：胡=红、杠=紫、你=白、机器人=灰、其余=浅灰 */

@@ -11,6 +11,14 @@ const ev = (value: number, values: number[]): DiscardEvaluation => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe('followup evidence', () => {
+  it('种子 6 的鬼牌七万仍不参与评分，提示给出保留理由', () => {
+    const game = createGame(0, 6);
+    expect(game.ghostType).toBe('wan');
+    expect(game.ghostValue).toBe(7);
+    const advice = getDiscardRecommendation(game.hands[0], game.ghostType, game.ghostValue, 0, 14);
+    expect(advice.evaluations.some(e => tileKey(e.discardTile) === 'wan-7')).toBe(false);
+    expect(() => resolveQuestionTiles('为什么不打七万？', advice.evaluations)).toThrow('鬼牌能代替其他牌补成牌组');
+  });
   it('captures an independent public snapshot without opponents, real wall, seed or history', () => {
     const game = createGame(0, 54321);
     game.phase = 'discard';
@@ -71,7 +79,7 @@ describe('followup evidence', () => {
     expect(resolveQuestionTiles('为什么不打四筒', evaluations, 'tong-7')).toEqual(['tong-7','tong-4']);
     expect(resolveQuestionTiles('共有的有哪些', evaluations, undefined, ['tong-4','tong-7'])).toEqual(['tong-4','tong-7']);
     expect(resolveQuestionTiles('你刚才的结论用一句话总结。', evaluations, undefined, ['tong-4','tong-7'])).toEqual([]);
-    expect(() => resolveQuestionTiles('为什么不打九筒', evaluations)).toThrow('合法');
+    expect(() => resolveQuestionTiles('为什么不打九筒', evaluations)).toThrow('鬼牌能代替其他牌');
   });
   it('distinguishes future draws from discard choices and does not reject incoming tiles outside the hand', () => {
     const evaluations = [ev(4,[1]), { ...ev(7,[2]), discardTile:{type:'tiao' as const,value:7,id:7} }];
@@ -112,6 +120,8 @@ describe('followup evidence', () => {
     const comparison=compareDiscards(entries,['tong-4','tong-7'])!;
     await answerQuestion({endpoint:'https://example.test',apiKey:'test',model:'test'},captureSnapshot(createGame(0,123)),entries,[],'比较四筒和七筒',comparison);
     const local=JSON.parse(body.messages[1].content.split('已明确的本地对比：')[1]);
+    expect(local.a.unseenKinds).toBe(local.a.unseen.filter((t: { count: number }) => t.count > 0).length);
+    expect(local.a.unseenTotal).toBe(local.a.unseen.reduce((n: number, t: { count: number }) => n + t.count, 0));
     expect(local.common).toEqual({count:3,kinds:['三条','四条','五条']});
     expect(local.onlyA).toEqual({count:3,kinds:['一条','二条','六条']});
     expect(local.onlyB).toEqual({count:2,kinds:['七条','八条']});

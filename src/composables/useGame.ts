@@ -20,7 +20,7 @@ import { computeSettlement, type Settlement } from '../engine/settlement';
 import { captureDecision, type Choice, type Decision } from '../review/decision';
 import { captureLiveState, type LiveState } from '../review/live';
 
-export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => void) {
+export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: Choice) => void) {
   const gameState = ref<GameState | null>(null);
   const selectedTile = ref<Tile | null>(null);
   const gameLog = ref<string[]>([]);
@@ -30,6 +30,13 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
   const liveStates: LiveState[] = [];
   let practiced = false;
   let disposed = false;
+  // 人类操作或重新开局后，旧回合的定时器和异步计算不能再写回牌桌。
+  let turnId = 0;
+  function beginTurn() {
+    isProcessing.value = false;
+    return ++turnId;
+  }
+  const expired = (id: number) => disposed || id !== turnId;
   if (getCurrentScope()) onScopeDispose(() => { disposed = true; });
 
   const canHuNow = ref(false);
@@ -42,7 +49,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
   function record(game: GameState, choice: Choice) {
     if (onPracticeChoice) {
-      if (!practiced) onPracticeChoice();
+      if (!practiced) onPracticeChoice(choice);
       practiced = true;
       return;
     }
@@ -52,6 +59,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
   /** A fresh practice table starts at a decision, without dealing or drawing. */
   function startPractice(state: GameState, dealer: number, highlighted: number[], canHu: boolean) {
+    beginTurn();
     dealerIndex.value = dealer;
     gameState.value = state;
     highlightedTileIds.value = [...highlighted];
@@ -188,7 +196,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
       hands: game.hands,
       huResult: lastHuResult.value,
       dealerIndex: dealerIndex.value,
-      reserveTiles: game.wall.slice(-RESERVED_HORSE_TILE_COUNT),
+      reserveTiles: game.wall.slice(0, RESERVED_HORSE_TILE_COUNT),
       ghostType: game.ghostType,
       ghostValue: game.ghostValue,
     });
@@ -216,6 +224,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
   }
 
   function startNewGame(seed?: number, advanceDealer: boolean = true) {
+    beginTurn();
     const previous = gameState.value;
     if (advanceDealer && previous?.phase === 'hu' && previous.winner !== null && previous.winner >= 0) {
       dealerIndex.value = previous.winner;
@@ -262,6 +271,8 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
     const tile = selectedTile.value;
     const next = discardPhase(game, tile);
     record(game, { kind: 'discard', id: tile.id });
+    const id = beginTurn();
+    updateActions(next);
     addLog(`你打出: ${getTileName(tile)}`);
     gameState.value = next;
     selectedTile.value = null;
@@ -272,9 +283,9 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
     // 否则机器人回合同步逻辑会在渲染前执行，造成点击后卡顿。
     if (next.phase === 'reaction') {
       setTimeout(() => {
-        if (disposed) return;
-        handleRobotReactions(next)
-          .then(() => autoPlayUntilPlayer())
+        if (expired(id)) return;
+        handleRobotReactions(next, id)
+          .then(() => autoPlayUntilPlayer(id))
           .catch(err => console.error('robot reactions error', err));
       }, 0);
     }
@@ -282,7 +293,9 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
   function playerPeng() {
     const game = gameState.value;
-    if (!game || !game.lastDiscard || game.phase !== 'reaction') return;
+    if (!game || !game.lastDiscard || game.phase !== 'reaction' || game.lastDiscardPlayer === 0 ||
+        game.currentPlayer !== 0 || !canPeng(game.hands[0], game.lastDiscard)) return;
+    beginTurn();
     const next = pengPhase(game, 0);
     record(game, { kind: 'peng' });
     highlightedTileIds.value = [];
@@ -293,7 +306,9 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
   function playerMingGang() {
     const game = gameState.value;
-    if (!game || !game.lastDiscard || game.phase !== 'reaction') return;
+    if (!game || !game.lastDiscard || game.phase !== 'reaction' || game.lastDiscardPlayer === 0 ||
+        game.currentPlayer !== 0 || !canMingGang(game.hands[0], game.lastDiscard)) return;
+    beginTurn();
     const afterGang = mingGangPhase(game, 0);
     record(game, { kind: 'ming_gang' });
     addLog(`你明杠了: ${getTileName(game.lastDiscard)}`);
@@ -303,7 +318,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
       const afterDraw = drawPhase(afterGang, 'gang_replacement');
       const newTile = afterDraw.hands[0].find(t => !oldIds.has(t.id));
       highlightedTileIds.value = newTile ? [newTile.id] : [];
-      addLog('你摸牌');
+      if (newTile) addLog('你摸牌');
       gameState.value = afterDraw;
       updateActions(afterDraw);
     } else {
@@ -313,7 +328,9 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
   function playerJiaGang(type: TileType, value: number) {
     const game = gameState.value;
-    if (!game || game.currentPlayer !== 0) return;
+    if (!game || game.currentPlayer !== 0 || game.phase !== 'discard' ||
+        !jiaGangOptions.value.some(t => t.type === type && t.value === value)) return;
+    beginTurn();
     const next = jiaGangPhase(game, type, value);
     const tile = game.hands[0].find(t => t.type === type && t.value === value)!;
     record(game, { kind: 'jia_gang', id: tile.id });
@@ -326,7 +343,9 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
   function playerAnGang(type: TileType, value: number) {
     const game = gameState.value;
-    if (!game || game.currentPlayer !== 0 || game.phase !== 'discard') return;
+    if (!game || game.currentPlayer !== 0 || game.phase !== 'discard' ||
+        !anGangOptions.value.some(t => t.type === type && t.value === value)) return;
+    beginTurn();
     const oldIds = new Set(game.hands[0].map(t => t.id));
     const next = anGangPhase(game, type, value);
     const tile = game.hands[0].find(t => t.type === type && t.value === value)!;
@@ -341,14 +360,14 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
   function playerPass() {
     const game = gameState.value;
-    if (!game || game.phase !== 'reaction') return;
+    if (!game || game.phase !== 'reaction' || game.currentPlayer !== 0 || game.lastDiscardPlayer === 0) return;
     const next = passReaction(game, 0);
     record(game, { kind: 'pass' });
     addLog('你选择过牌');
     gameState.value = next;
     highlightedTileIds.value = [];
 
-    autoPlayUntilPlayer().catch(err => console.error('autoplay error', err));
+    autoPlayUntilPlayer(beginTurn()).catch(err => console.error('autoplay error', err));
   }
 
   /** 胡牌计分上下文：杠上开花 + 天胡/地胡（纯推倒胡大小胡体系）。 */
@@ -364,7 +383,9 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
   function playerHu() {
     const game = gameState.value;
-    if (!game) return;
+    if (!game || game.currentPlayer !== 0 || game.phase !== 'discard' || !canHuNow.value ||
+        !isSelfHu(game.hands[0], game.ghostType, game.ghostValue)) return;
+    beginTurn();
     lastHuResult.value = calculateFan(
       game.hands[0],
       game.melds[0],
@@ -374,6 +395,8 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
     );
     const next = { ...game, phase: 'hu' as const, winner: 0 };
     record(game, { kind: 'hu' });
+    updateActions(next);
+    selectedTile.value = null;
     addLog('你胡了！');
     gameState.value = next;
   }
@@ -401,7 +424,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
     return robotDiscard(hand, ghostType, ghostValue, Math.random, false);
   }
 
-  async function handleRobotReactions(game: GameState): Promise<void> {
+  async function handleRobotReactions(game: GameState, id: number): Promise<void> {
     if (!game.lastDiscard) return;
     const discardPlayer = game.lastDiscardPlayer;
 
@@ -421,6 +444,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
           gameState.value = afterDraw;
           if (afterDraw.phase === 'discard') {
             const tile = await chooseRobotDiscard(afterDraw.hands[i], afterDraw.ghostType, afterDraw.ghostValue);
+            if (expired(id)) return;
             const afterDiscard = discardPhase(afterDraw, tile);
             addLog(`机器人${i}打出: ${getTileName(tile)}`);
             // 机器人杠后续打的牌，玩家可能能碰/杠（与 executeRobotTurn 的延续路径一致）
@@ -445,6 +469,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
         // Peng: must discard
         if (afterPeng.phase === 'discard') {
           const tile = await chooseRobotDiscard(afterPeng.hands[i], afterPeng.ghostType, afterPeng.ghostValue);
+          if (expired(id)) return;
           const afterDiscard = discardPhase(afterPeng, tile);
           addLog(`机器人${i}打出: ${getTileName(tile)}`);
           // 机器人碰后续打的牌，玩家可能能碰/杠（与 executeRobotTurn 的延续路径一致）
@@ -466,7 +491,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
     gameState.value = next;
   }
 
-  async function executeRobotTurn(): Promise<void> {
+  async function executeRobotTurn(id: number): Promise<void> {
     const game = gameState.value;
     if (!game || game.currentPlayer === 0 || game.phase === 'draw_end' || game.phase === 'hu' || isProcessing.value) return;
 
@@ -476,8 +501,9 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
     try {
       const afterDraw = game.phase === 'draw' ? drawPhase(game) : game;
       if (game.phase === 'draw') {
-        addLog(`机器人${player}摸牌`);
         gameState.value = afterDraw;
+        if (afterDraw.phase === 'draw_end') return;
+        addLog(`机器人${player}摸牌`);
       }
       // Robot self-draw hu check
       if (settings.value.robotCanHu) {
@@ -497,7 +523,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
       }
       await delay(500);
 
-      if (disposed || afterDraw.phase === 'draw_end' || afterDraw.phase === 'hu') return;
+      if (expired(id) || afterDraw.phase === 'draw_end' || afterDraw.phase === 'hu') return;
 
       // Check jiaGang
       if (robotShouldJiaGang(afterDraw.hands[player], afterDraw.melds[player])) {
@@ -508,9 +534,11 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
           addLog(`机器人${player}加杠: ${getTileName({ type, value, id: -1 })}`);
           gameState.value = afterJiaGang;
           await delay(500);
+          if (expired(id)) return;
           // Must discard after jiaGang
           if (afterJiaGang.phase === 'discard') {
             const tile = await chooseRobotDiscard(afterJiaGang.hands[player], afterJiaGang.ghostType, afterJiaGang.ghostValue);
+            if (expired(id)) return;
             const afterDiscard = discardPhase(afterJiaGang, tile);
             addLog(`机器人${player}打出: ${getTileName(tile)}`);
             gameState.value = afterDiscard;
@@ -521,6 +549,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
       // Normal discard
       const tile = await chooseRobotDiscard(afterDraw.hands[player], afterDraw.ghostType, afterDraw.ghostValue);
+      if (expired(id)) return;
       const afterDiscard = discardPhase(afterDraw, tile);
       addLog(`机器人${player}打出: ${getTileName(tile)}`);
 
@@ -547,6 +576,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
             gameState.value = rd;
             if (rd.phase === 'discard') {
               const rdTile = await chooseRobotDiscard(rd.hands[i], rd.ghostType, rd.ghostValue);
+              if (expired(id)) return;
               g = discardPhase(rd, rdTile);
               addLog(`机器人${i}打出: ${getTileName(rdTile)}`);
               gameState.value = g;
@@ -568,6 +598,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
           gameState.value = g;
           if (g.phase === 'discard') {
             const rdTile = await chooseRobotDiscard(g.hands[i], g.ghostType, g.ghostValue);
+            if (expired(id)) return;
             g = discardPhase(g, rdTile);
             addLog(`机器人${i}打出: ${getTileName(rdTile)}`);
             gameState.value = g;
@@ -588,29 +619,30 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
       gameState.value = afterDiscard;
       await delay(300);
     } finally {
-      isProcessing.value = false;
+      if (!expired(id)) isProcessing.value = false;
     }
   }
 
-  async function autoPlayUntilPlayer(): Promise<void> {
+  async function autoPlayUntilPlayer(id: number): Promise<void> {
     while (
-      !disposed &&
+      !expired(id) &&
       gameState.value &&
       gameState.value.currentPlayer !== 0 &&
       gameState.value.phase !== 'draw_end' &&
       gameState.value.phase !== 'hu' &&
       gameState.value.phase !== 'reaction'
     ) {
-      await executeRobotTurn();
+      await executeRobotTurn(id);
+      if (expired(id)) return;
       await delay(300);
     }
-    if (disposed) return;
+    if (expired(id)) return;
     if (gameState.value && gameState.value.currentPlayer === 0 && gameState.value.phase === 'draw') {
       const oldIds = new Set(gameState.value.hands[0].map(t => t.id));
       const next = drawPhase(gameState.value);
       const newTile = next.hands[0].find(t => !oldIds.has(t.id));
       highlightedTileIds.value = newTile ? [newTile.id] : [];
-      addLog('你摸牌');
+      if (newTile) addLog('你摸牌');
       gameState.value = next;
     }
     if (gameState.value) {
@@ -620,8 +652,9 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: () => voi
 
   async function startGameAndAutoPlay(seed?: number, advanceDealer: boolean = true): Promise<void> {
     startNewGame(seed, advanceDealer);
+    const id = turnId;
     await delay(300);
-    await autoPlayUntilPlayer();
+    await autoPlayUntilPlayer(id);
   }
 
   return {

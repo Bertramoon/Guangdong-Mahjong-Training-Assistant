@@ -23,6 +23,45 @@ const content = () => document.body.textContent ?? '';
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); localStorage.clear(); });
 
 describe('新手引导', () => {
+  it('六课都能纠错再答、记住已完成的课并返回原引导', async () => {
+    open();
+    await clickText('零基础？先练 6 个小问题 ›');
+    for (const [i, correct] of [1, 2, 0, 1, 0, 1].entries()) {
+      const opts = document.querySelectorAll<HTMLButtonElement>('.lessons .options button');
+      opts[correct === 0 ? 1 : 0].click();
+      await Promise.resolve();
+      expect(content()).toContain('再想一想');
+      expect(content()).toContain('已完成 ' + i + ' / 6');
+      opts[correct].click();
+      await Promise.resolve();
+      expect(content()).toContain('选对了');
+      await clickText(i === 5 ? '完成课程' : '下一课');
+    }
+    expect(content()).toContain('不能吃，只能自摸胡牌');
+  });
+
+  it('拆顺子时标出剩余牌，保留四组时指出缺的对子，再用新牌检验', async () => {
+    open();
+    await clickText('下一步');
+    await clickText('下一步');
+    const discard = async (name: string) => {
+      document.querySelector<HTMLButtonElement>('[aria-label="选择' + name + '"]')!.click();
+      await Promise.resolve();
+      await clickText('出牌: ' + name);
+    };
+    await discard('二万');
+    expect(content()).toContain('一万、二万、三万被拆开');
+    expect(document.querySelectorAll('.related')).toHaveLength(2);
+    await clickText('再练一次');
+    await discard('北');
+    expect(document.querySelectorAll('.intact')).toHaveLength(12);
+    expect(content()).toContain('东还缺一张配对');
+    await clickText('南南西');
+    expect(content()).toContain('才能组成刻子');
+    await clickText('四五六条');
+    expect(content()).toContain('答对了');
+  });
+
   it('要求实际选牌、出牌和作出应对后才能完成，并可尝试其他应对', async () => {
     open();
     expect(content()).toContain('不能吃，只能自摸胡牌');

@@ -7,6 +7,9 @@ export type Choice =
   | { kind: 'discard' | 'an_gang' | 'jia_gang'; id: number }
   | { kind: 'peng' | 'ming_gang' | 'pass' | 'hu' };
 
+export interface Attempt { choice: Choice; mode: 'blind' | 'live'; at: number }
+export const ATTEMPT_LIMIT = 10;
+
 // V1 uses the physical tile IDs from createAllTiles. Never serialize a GameState.
 export interface Decision {
   turn: number;
@@ -17,6 +20,7 @@ export interface Decision {
   canHu: boolean;
   choice: Choice;
   attempts: number;
+  recent?: Attempt[];
 }
 
 export interface Review {
@@ -71,6 +75,15 @@ export const actionNames = {
 };
 export function describeChoice(choice: Choice) {
   return actionNames[choice.kind] + ('id' in choice ? getTileName(tileById(choice.id)) : '');
+}
+
+// 旧记录只有次数。损坏的练习答案不应让整局复盘失效。
+export function validAttempts(step: Decision): Attempt[] {
+  if (!Array.isArray(step.recent)) return [];
+  return step.recent.slice(-Math.min(step.attempts, ATTEMPT_LIMIT)).filter(a =>
+    step.attempts > 0 && a && (a.mode === 'blind' || a.mode === 'live') &&
+    Number.isSafeInteger(a.at) && a.at > 0 && a.at <= 8640000000000000 &&
+    validDecision({ ...step, choice: a.choice }));
 }
 
 function validIds(row: unknown): row is number[] {

@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createGame, drawPhase, discardPhase, pengPhase, jiaGangPhase, mingGangPhase, RESERVED_HORSE_TILE_COUNT } from '../../src/engine/game';
-import { createRNG } from '../../src/engine/rng';
+import { createGame, drawPhase, discardPhase, pengPhase, anGangPhase, jiaGangPhase, mingGangPhase, RESERVED_HORSE_TILE_COUNT } from '../../src/engine/game';
 
 describe('createGame', () => {
   it('创建新游戏，庄家14张，其余13张', () => {
@@ -18,12 +17,16 @@ describe('createGame', () => {
     expect(game.seed).toBeGreaterThan(0);
   });
 
-  it('鬼牌已从牌墙中移除', () => {
-    const game = createGame(0);
-    // 鬼牌被放回牌墙，所以牌墙中包含全部4张同类型牌
-    // 但鬼牌的 type/value 被记录在 ghostType/ghostValue 中
-    expect(game.ghostType).toBeDefined();
-    expect(game.ghostValue).toBeGreaterThan(0);
+  it('翻出的鬼牌随机放回，首摸不固定，136 张牌不重不漏', () => {
+    let ghosts = 0;
+    for (let seed = 1; seed <= 1000; seed++) {
+      const game = createGame(0, seed);
+      const first = game.wall.at(-1)!;
+      if (first.type === game.ghostType && first.value === game.ghostValue) ghosts++;
+      expect(new Set([...game.hands.flat(), ...game.wall].map(t => t.id)).size).toBe(136);
+    }
+    expect(ghosts).toBeGreaterThan(0);
+    expect(ghosts).toBeLessThan(100);
   });
 
   it('相同种子产生完全相同的游戏', () => {
@@ -54,6 +57,36 @@ describe('createGame', () => {
 });
 
 describe('drawPhase', () => {
+  it.each(['暗杠', '加杠', '明杠'] as const)('%s补牌不碰固定的六张马牌', kind => {
+    for (const count of [6, 7]) {
+      const g = createGame(0, 428);
+      g.phase = 'discard';
+      g.wall = g.wall.slice(0, count);
+      const reserved = g.wall.slice(0, 6);
+      const fours = g.hands[0].filter(t => t.type === 'tiao' && t.value === 3);
+      expect(fours).toHaveLength(4);
+      if (kind === '加杠') {
+        g.melds[0] = [{ type: 'peng', tiles: fours.slice(0, 3) }];
+        g.hands[0] = g.hands[0].filter(t => !fours.slice(0, 3).includes(t));
+      } else if (kind === '明杠') {
+        g.hands[0] = g.hands[0].filter(t => t !== fours[3]);
+        g.lastDiscard = fours[3];
+        g.lastDiscardPlayer = 3;
+        g.discards[3].push(fours[3]);
+      }
+      const result = kind === '暗杠' ? anGangPhase(g, 'tiao', 3)
+        : kind === '加杠' ? jiaGangPhase(g, 'tiao', 3)
+        : drawPhase(mingGangPhase(g, 0), 'gang_replacement');
+      expect(result.wall).toEqual(reserved);
+      expect(result.phase).toBe(count === 6 ? 'draw_end' : 'discard');
+      if (count === 7) {
+        expect(result.hands[0]).toContainEqual(g.wall[6]);
+        expect(result.lastDrawSource).toBe('gang_replacement');
+        expect(drawPhase({ ...result, phase: 'draw' }).phase).toBe('draw_end');
+      }
+    }
+  });
+
   it('摸牌后手牌+1，进入出牌阶段', () => {
     const game = createGame(0);
     const initialLen = game.hands[0].length;

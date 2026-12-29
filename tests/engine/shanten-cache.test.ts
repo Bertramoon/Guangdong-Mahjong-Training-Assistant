@@ -29,10 +29,9 @@ describe('enumerateCounts', () => {
 
   it('所有组合总和不超过14', () => {
     const results = enumerateCounts(9, 14);
-    for (const counts of results) {
-      const sum = counts.reduce((a, b) => a + b, 0);
-      expect(sum).toBeLessThanOrEqual(14);
-    }
+    // 同样检查全部组合，避免 40 多万次断言拖慢测试。失败时直接显示违规组合。
+    const invalid = results.find(counts => counts.reduce((a, b) => a + b, 0) > 14);
+    expect(invalid).toBeUndefined();
   });
 
   it('数牌枚举(长度9, 总和≤14)', () => {

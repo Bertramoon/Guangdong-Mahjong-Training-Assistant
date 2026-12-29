@@ -3,15 +3,17 @@
     <div class="tutorial-backdrop" @keydown="handleKeydown">
       <section ref="dialog" class="tutorial" role="dialog" aria-modal="true" aria-labelledby="tutorial-title" tabindex="-1">
         <header class="tutorial-header">
-          <div><p class="progress">新手引导 · {{ step + 1 }} / {{ titles.length }}</p><h2 id="tutorial-title">{{ titles[step] }}</h2></div>
+          <div><p class="progress">新手引导 · {{ step + 1 }} / {{ titles.length }}</p><h2 id="tutorial-title">{{ lessons ? '麻将基础课' : titles[step] }}</h2></div>
           <button type="button" class="close" aria-label="跳过并关闭新手引导" @click="emit('close')">跳过引导 ×</button>
         </header>
 
         <div class="tutorial-body" ref="body">
-          <template v-if="step === 0">
+          <BasicsLessons v-if="lessons" @close="showLessons(false)" />
+          <template v-else-if="step === 0">
             <p class="lead">第一次打广东麻将？先认识牌，再动手练一次出牌和碰杠。</p>
             <p>这是独立练习，不会操作你的真实牌局。在对局中打开时，机器人仍可能继续行动。随时可以跳过，之后从「新手引导」重新打开。</p>
             <div class="lesson-note">本游戏采用广东推倒胡的一个规则版本：不能吃，只能自摸胡牌。各地玩法可能不同。</div>
+            <button class="text-button" @click="showLessons(true)">零基础？先练 6 个小问题 ›</button>
           </template>
 
           <template v-else-if="step === 1">
@@ -27,10 +29,11 @@
           </template>
 
           <template v-else-if="step === 2">
-            <p>轮到你时，先点一张手牌，再点「出牌」确认。请自己试一次，选择任何一张都可以。</p>
-            <p class="practice-caption">练习手牌 · 红色牌面表示鬼牌</p>
+            <p v-if="!discardDone">轮到你时，先点一张手牌，再点「出牌」确认。请自己试一次，选择任何一张都可以。</p>
+            <p v-if="!discardDone" class="practice-caption">试着保留已经成组的牌，找一张孤张。</p>
             <div class="practice-hand" aria-label="练习手牌">
-              <button v-for="tile in discardGame.hands[0]" :key="tile.id" type="button" class="tile-button"
+              <button v-for="(tile, i) in discardGame.hands[0]" :key="tile.id" type="button" class="tile-button"
+                :class="{ related: highlighted.includes(tile.id), intact: keptGroups && i < 12 }"
                 :aria-label="`选择${tileName(tile)}`" :aria-pressed="selected?.id === tile.id"
                 :disabled="discardDone" @click="selected = selected?.id === tile.id ? null : tile">
                 <TileComponent :tile="tile" :selected="selected?.id === tile.id" :ghost-type="discardGame.ghostType" :ghost-value="discardGame.ghostValue" />
@@ -39,8 +42,15 @@
             <ActionPanel v-if="!discardDone" phase="discard" :current-player="0" :last-discard-player="-1"
               :can-hu="false" :show-peng="false" :show-ming-gang="false" :show-pass="false" :show-discard="true"
               :jia-gang-options="[]" :an-gang-options="[]" :selected-tile="selected" @discard="doDiscard" />
-            <p v-if="discardDone" class="feedback" role="status">已打出{{ discardedName }}。在真实对局中，其他玩家会继续行动；轮到你时会自动摸牌。</p>
-            <button v-if="discardDone" class="text-button" type="button" @click="resetDiscard">再练一次</button>
+            <p v-if="discardDone" class="feedback" role="status">已打出{{ discardedName }}。{{ explanation }}
+              <button class="text-button" type="button" @click="resetDiscard">再练一次</button>
+            </p>
+            <div v-if="discardDone" class="transfer">
+              <p>换一手牌，不算鬼牌。哪三张已经成组？</p>
+              <button v-for="(option, i) in transfer" :key="i" class="btn btn--ghost" :aria-pressed="check === i"
+                @click="checkTransfer(i)">{{ option[0] }}</button>
+              <span v-if="check !== null" role="status">{{ transfer[check][1] }}</span>
+            </div>
           </template>
 
           <template v-else-if="step === 3">
@@ -59,9 +69,9 @@
               :jia-gang-options="[]" :an-gang-options="[]" :selected-tile="null"
               @peng="doReaction('peng')" @ming-gang="doReaction('mingGang')" @pass="doReaction('pass')" />
             <div v-if="reactionChoice" class="feedback" role="status">
-              <template v-if="reactionChoice === 'peng'">你选择了碰：已亮出三张五万，接下来要从剩余手牌中打出一张。</template>
-              <template v-else-if="reactionChoice === 'mingGang'">你选择了明杠：已亮出四张五万，并补摸了{{ drawnName }}；接下来要出牌。</template>
-              <template v-else>你选择了过：没有拿走五万，由下一位玩家继续摸牌。</template>
+              <template v-if="reactionChoice === 'peng'">已亮出三张五万。手里原本就有一组五万，碰后还多一张五万。可以把它打出，保留其余三组和单张东。</template>
+              <template v-else-if="reactionChoice === 'mingGang'">已亮出四张五万，并补摸了{{ drawnName }}。明杠锁定了这组牌，换来一次补摸机会，补牌前不能确定能摸到什么。</template>
+              <template v-else>你选择了过，由下一位玩家继续摸牌。手里的三张五万已经是刻子，不碰也能保留这一组。</template>
             </div>
             <div v-if="reactionChoice && reactionChoice !== 'pass'" class="reaction-tiles" aria-label="已亮出的牌">
               <div><span>已亮出的牌</span><div class="three-tiles"><TileComponent v-for="tile in reactionGame.melds[0][0]?.tiles ?? []" :key="tile.id" :tile="tile" /></div></div>
@@ -80,10 +90,12 @@
               <p><strong>流局：</strong>可摸的牌用完仍无人胡牌，本局流局。牌桌右侧「建议」可帮助比较出牌，但它只是参考。</p>
             </div>
             <p>随时点击「新手引导」重看；AI 分析需要另行配置，但正常对局和本地建议不需要。</p>
+            <button class="text-button" @click="showLessons(true)">练习麻将基础课</button>
           </template>
         </div>
 
-        <footer class="tutorial-footer">
+        <footer v-if="!lessons" class="tutorial-footer">
+          <button v-if="step > 0 && step < titles.length - 1" class="text-button" @click="showLessons(true)">基础课</button>
           <button v-if="step > 0" class="btn btn--secondary" type="button" @click="go(step - 1)">上一步</button>
           <span class="footer-spacer"></span>
           <span v-if="step === 2 && !discardDone" class="step-hint">先完成一次出牌</span>
@@ -103,12 +115,18 @@ import { getTileName } from '../engine/tile';
 import { createDiscardPractice, createReactionPractice, practiceDiscard, practiceReaction } from '../tutorial/practice';
 import ActionPanel from './ActionPanel.vue';
 import TileComponent from './TileComponent.vue';
+import BasicsLessons from './BasicsLessons.vue';
 
 const emit = defineEmits<{ close: [] }>();
 const titles = ['先练一遍，再上牌桌', '认识麻将牌和鬼牌', '练习选牌和出牌', '练习碰、杠或过', '可以开始对局了'];
 const step = ref(0);
 const dialog = ref<HTMLElement | null>(null);
 const body = ref<HTMLElement | null>(null);
+const lessons = ref(false);
+function showLessons(show: boolean) {
+  lessons.value = show;
+  if (body.value) body.value.scrollTop = 0;
+}
 const examples: { tile: Tile; label: string; ghost?: boolean }[] = [
   { tile: { type: 'wan', value: 3, id: -1 }, label: '三万' },
   { tile: { type: 'tiao', value: 2, id: -2 }, label: '二条' },
@@ -120,6 +138,29 @@ const examples: { tile: Tile; label: string; ghost?: boolean }[] = [
 const discardGame = ref(createDiscardPractice());
 const selected = ref<Tile | null>(null);
 const discardedName = ref('');
+const explanation = ref('');
+const highlighted = ref<number[]>([]);
+const keptGroups = computed(() => highlighted.value.length === 1);
+const check = ref<number | null>(null);
+const transfer = [
+  ['六七九筒', '还差八筒，六七九没有连起来。'],
+  ['四五六条', '答对了，同花色的四五六条组成顺子。'],
+  ['南南西', '两张南是一对，再来一张南才能组成刻子。'],
+];
+// 这副固定示例牌依次是三组顺子、一组刻子（第二组）和两张风牌。
+function explainDiscard(t: Tile) {
+  const hand = discardGame.value.hands[0];
+  if (t.type === 'feng') {
+    const single = hand.find(x => x.type === 'feng' && x.id !== t.id)!;
+    highlighted.value = [single.id];
+    return `下划线标出保住的四组牌。金框里的${tileName(single)}还缺一张配对，再摸到${tileName(single)}或鬼牌就能自摸。打东和打北都可以。`;
+  }
+  const start = Math.floor(hand.findIndex(x => x.id === t.id) / 3) * 3;
+  const group = hand.slice(start, start + 3);
+  highlighted.value = group.filter(x => x.id !== t.id).map(x => x.id);
+  const kind = start === 3 ? '刻子，金框里的两张还能做对子' : '顺子，金框里的两张还需要补一张';
+  return `原来的${group.map(tileName).join('、')}被拆开了。这组是${kind}。再试一次，打东或北就能保住四组牌。`;
+}
 const discardDone = computed(() => !!discardedName.value);
 const reactionGame = ref(createReactionPractice());
 const reactionTile = createReactionPractice().lastDiscard!;
@@ -133,11 +174,16 @@ function go(next: number) { step.value = next; if (body.value) body.value.scroll
 function doDiscard() {
   if (!selected.value || discardDone.value) return;
   discardedName.value = tileName(selected.value);
+  explanation.value = explainDiscard(selected.value);
   discardGame.value = practiceDiscard(discardGame.value, selected.value);
   selected.value = null;
+  void nextTick(() => { if (body.value) body.value.scrollTop = 0; });
+}
+function checkTransfer(i: number) {
+  check.value = i;
   void nextTick(() => { if (body.value) body.value.scrollTop = body.value.scrollHeight; });
 }
-function resetDiscard() { discardGame.value = createDiscardPractice(); selected.value = null; discardedName.value = ''; }
+function resetDiscard() { discardGame.value = createDiscardPractice(); selected.value = null; discardedName.value = ''; highlighted.value = []; check.value = null; }
 function doReaction(action: 'peng' | 'mingGang' | 'pass') {
   if (reactionChoice.value) return;
   const before = new Set(reactionGame.value.hands[0].map(tile => tile.id));
@@ -181,6 +227,15 @@ h2 { margin: 0; font-family: var(--font-family-display); font-size: var(--font-x
 .practice-hand { --tile-w: 42px; --tile-h: 56px; display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; padding: 16px 6px 8px; margin-bottom: 12px; border-radius: var(--radius-md); background: var(--color-surface); }
 .tile-button { padding: 0; border: 0; background: none; cursor: pointer; border-radius: var(--radius-tile); }
 .tile-button:disabled { cursor: default; }
+.tile-button.related { outline: 3px solid var(--color-gold); }
+.tile-button.intact { position: relative; }
+.tile-button.intact::after { content: ''; position: absolute; left: 0; right: 0; bottom: -5px; height: 3px; background: var(--color-info); }
+.tile-button.intact:nth-child(3n) { margin-right: 8px; }
+.transfer { margin-top: 6px; }
+.tutorial-body .transfer p { margin: 0; }
+.feedback .text-button { padding: 0 4px; }
+.transfer button { margin: 4px; }
+.transfer [aria-pressed=true] { color: var(--color-gold); border-color: currentColor; }
 .reaction-tiles, .three-tiles { display: flex; gap: 6px; }
 .reaction-tiles { gap: 28px; margin: 12px 0; }
 .reaction-tiles > div { display: flex; flex-direction: column; gap: 5px; }
@@ -196,6 +251,8 @@ button:focus-visible { outline: 2px solid var(--color-info); outline-offset: 3px
   .tutorial-body { padding: 10px 14px; }
   .tutorial-footer { padding: 8px 14px; }
   .practice-hand, .examples, .reaction-tiles { --tile-w: 34px; --tile-h: 46px; }
+  .practice-hand { padding-top: 10px; margin-bottom: 6px; }
+  .tutorial-body .feedback { margin-bottom: 6px; padding: 6px 10px; }
   .examples { gap: 8px; margin: 8px 0; }
 }
 </style>

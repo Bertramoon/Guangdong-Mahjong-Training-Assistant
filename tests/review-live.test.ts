@@ -27,6 +27,10 @@ function samples(): Sample[] {
           result.push({ game, choice: { kind: 'an_gang', id: tile.id }, dealer, highlighted: [tile.id] });
         }
         game = anGangPhase(game, gangs[0].type, gangs[0].value);
+        if (game.phase === 'draw_end') {
+          expect(game.wall).toHaveLength(6);
+          break;
+        }
       }
       const hand = game.hands[player];
       if (player === 0) {
@@ -49,8 +53,7 @@ function samples(): Sample[] {
         game = player === 0 ? passReaction(reaction, 0) : after;
       }
     }
-    if (result.some(s => s.game.melds.flat().some(m => m.type === 'an_gang')) &&
-      result.some(s => s.game.melds[0].some(m => m.type === 'peng')) &&
+    if (result.some(s => s.game.melds[0].some(m => m.type === 'peng')) &&
       result.some(s => s.choice.kind === 'peng')) break;
   }
   return result;
@@ -71,17 +74,29 @@ describe('续练局面', () => {
     return { step, live };
   }
 
-  it('还原出牌、碰牌应对、副露和暗杠后的局面', () => {
+  it('还原出牌、碰牌应对和副露后的局面', () => {
     const cases = [
       all.find(s => s.game.phase === 'discard' && s.game.lastDiscard !== null),
       all.find(s => s.choice.kind === 'peng'),
       all.find(s => s.game.phase === 'discard' && s.game.melds[0].some(m => m.type === 'peng')),
-      all.find(s => s.game.lastDrawSource === 'gang_replacement' && s.game.melds.flat().some(m => m.type === 'an_gang')),
     ];
     for (const s of cases) {
       expect(s).toBeDefined();
       roundTrip(s!);
     }
+  });
+
+  it('按保存的牌墙还原暗杠补牌后局面，不按种子重新洗牌', () => {
+    const opening = createGame(0, 428);
+    opening.phase = 'discard';
+    // 模拟旧版翻出的鬼牌放回墙尾，确保续练沿用快照内的顺序。
+    const i = opening.wall.findIndex(t => t.type === opening.ghostType && t.value === opening.ghostValue);
+    opening.wall.push(...opening.wall.splice(i, 1));
+    const drawn = opening.wall.at(-1)!;
+    const game = anGangPhase(opening, 'tiao', 3);
+    expect(game.lastDrawSource).toBe('gang_replacement');
+    expect(game.hands[0]).toContainEqual(drawn);
+    roundTrip({ game, dealer: 0, highlighted: [drawn.id], choice: { kind: 'discard', id: game.hands[0][0].id } });
   });
 
   it('保留明杠来源并继续补牌后的出牌', () => {

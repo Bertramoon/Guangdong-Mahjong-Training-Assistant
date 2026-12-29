@@ -1,6 +1,7 @@
 import type { DiscardEvaluation, ReactionAnalysis } from '../engine/advisor';
 import { discardRecommendation, reactionAnalysis } from '../engine/compute-client';
 import { getTileName, tilesEqual } from '../engine/tile';
+import { unseen, type Visible } from '../engine/visibility';
 import type { Tile } from '../engine/types';
 import { scenario, tileById, type Choice, type Decision } from './decision';
 
@@ -58,7 +59,7 @@ export function nextExercise(steps: Decision[], topics: string[]) {
   return -1;
 }
 
-export function feedback(choice: Choice, ghost: Tile, analysis?: Analysis) {
+export function feedback(choice: Choice, ghost: Tile, analysis?: Analysis, visible?: Visible) {
   switch (choice.kind) {
     case 'hu': return '当时已经可以自摸，选择胡牌会直接结束本局。';
     case 'pass': return '过牌保留手里的搭配，接下来不一定轮到你摸牌。';
@@ -82,8 +83,8 @@ export function feedback(choice: Choice, ghost: Tile, analysis?: Analysis) {
   const fewer = best.acceptanceCount - current.acceptanceCount;
   if (fewer > 0) {
     const extra = best.acceptanceTiles.filter(t => !current.acceptanceTiles.some(c => c.type === t.type && c.value === t.value));
-    const examples = extra.slice(0, 3).map(t => getTileName({ ...t, id: -1 })).join('、');
-    return `离听牌一样近，${alternative}能多留 ${fewer} 种进张。${examples ? '例如摸到' + examples + '就能改善手牌。' : ''}`;
+    const examples = extra.filter(t => !visible || unseen(visible, t)).slice(0, 3).map(t => getTileName({ ...t, id: -1 })).join('、');
+    return `离听牌一样近，${alternative}能多留 ${fewer} 种理论进张。${examples ? '例如摸到' + examples + '就能改善手牌。' : ''}`;
   }
   if (tilesEqual(current.discardTile, best.discardTile)) return '这也是教练的首选。它在向听数最少的打法里，进张种数最多。';
   return `和${alternative}同分，两种打法都值得考虑。进张种数相同，具体牌名可能不同。`;

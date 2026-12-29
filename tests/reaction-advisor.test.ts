@@ -13,6 +13,17 @@ const analysis: ReactionAnalysis = {
 const base = { discardedTile, canPeng: true, canMingGang: true, loading: false, analysis };
 
 describe('碰杠决策教学', () => {
+  it('碰与明杠都从同一可见牌面扣减，不假设补牌内容', () => {
+    const info = { acceptanceCount: 2, acceptanceTiles: [
+      {type: 'wan' as const, value: 5, maxCount: 4}, {type: 'tong' as const, value: 2, maxCount: 4},
+    ] };
+    const w = mount(ReactionAdvisor, {props: { ...base, visible: new Map([['wan-5', 4], ['tong-2', 1]]),
+      analysis: { ...analysis, pengResult: { ...analysis.pengResult!, ...info }, mingGangResult: { ...analysis.mingGangResult!, ...info } } }});
+    const summaries = w.findAll('.acceptance-info summary');
+    expect(summaries).toHaveLength(2);
+    for (const s of summaries) expect(s.text()).toContain('理论 2 种 · 仍有未见牌 1 种，共 3 张。已见齐：五万');
+    w.unmount();
+  });
   it('向听改善时在顶部给出碰后的具体出牌', () => {
     const wrapper = mount(ReactionAdvisor, { props: {
       ...base, discardedTile: { type: 'tong', value: 2, id: 76 }, canMingGang: false,

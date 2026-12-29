@@ -4,6 +4,8 @@ import { mount } from '@vue/test-utils';
 import DiscardAdvisor from '../src/components/DiscardAdvisor.vue';
 import type { DiscardEvaluation } from '../src/engine/advisor';
 import type { Tile } from '../src/engine/types';
+import { createGame } from '../src/engine/game';
+import { getDiscardRecommendation } from '../src/engine/advisor';
 
 const tile = (value: number, id = value): Tile => ({ type: 'wan', value, id });
 const evaluation = (value: number, shanten: number, incoming: number[]): DiscardEvaluation => ({
@@ -14,6 +16,49 @@ const evaluations = [evaluation(1, 1, [1, 2, 3]), evaluation(2, 1, [2, 3, 4]), e
 const props = { evaluations, selectedTile: null, canHu: false, ghostType: 'wan' as const, ghostValue: 9 };
 
 describe('出牌教练', () => {
+  function seeded(seed: number) {
+    const { hands, ghostType, ghostValue } = createGame(0, seed);
+    const hand = hands[0];
+    const { evaluations } = getDiscardRecommendation(hand, ghostType, ghostValue, 0, 14);
+    return mount(DiscardAdvisor, { props: { ...props, hand, evaluations, ghostType, ghostValue } });
+  }
+
+  it('选二条直接看到双方独有进张、净差和共有明细，改选同分牌后即时更新', async () => {
+    const w = seeded(12345);
+    await w.setProps({ selectedTile: { type: 'tiao', value: 2, id: 999 } });
+    const diff = () => w.get('.choice-diff').text();
+    expect(diff()).toContain('打东多留一条、二条、三条');
+    expect(diff()).toContain('打二条多留东');
+    expect(diff()).toContain('打东多 2 种进张');
+    expect(w.get('.choice-diff summary').text()).toContain('共有 15 种');
+    expect(w.get('.choice-diff details').attributes('open')).toBeUndefined();
+    await w.setProps({ selectedTile: { type: 'jian', value: 3, id: 999 } });
+    expect(diff()).toContain('打东多留白');
+    expect(diff()).toContain('打白多留东');
+    expect(diff()).toContain('同分');
+    expect(w.emitted('ask')).toBeUndefined();
+    expect(w.emitted('choose')).toBeUndefined();
+    await w.setProps({ selectedTile: null });
+    expect(w.find('.choice-diff').exists()).toBe(false);
+  });
+
+  it('向听不同时先讲距离，用手中真实的搭子解释，不用进张数量误导', async () => {
+    const w = seeded(42);
+    await w.setProps({ selectedTile: { type: 'tiao', value: 4, id: 999 } });
+    expect(w.get('.choice-diff').text()).toContain('四条和六条');
+    expect(w.get('.choice-diff').text()).toContain('五条');
+    expect(w.get('.choice-diff').text()).toContain('更接近听牌');
+    expect(w.get('.choice-diff').text()).not.toContain('多 12 种进张');
+    await w.setProps({ selectedTile: { type: 'feng', value: 1, id: 999 } });
+    expect(w.find('.choice-diff').exists()).toBe(false);
+  });
+
+  it('同分且进张完全相同不编造差异', () => {
+    const w = mount(DiscardAdvisor, { props: { ...props, selectedTile: tile(2),
+      evaluations: [evaluation(1, 1, [1, 2]), evaluation(2, 1, [2, 1])] } });
+    expect(w.get('.choice-diff').text()).toContain('进张牌种也相同');
+    expect(w.get('.choice-diff').text()).not.toContain('多留');
+  });
   it('有推荐时始终提供提问入口，重复点击只发出打开请求', async () => {
     const wrapper = mount(DiscardAdvisor, { props });
     const askButton = () => wrapper.findAll('button').find(button => button.text() === '问 AI 为什么')!;

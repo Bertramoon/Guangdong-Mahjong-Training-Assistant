@@ -1,7 +1,7 @@
 import type { AIProviderConfig } from '../ai/provider';
 import type { RobotDifficulty } from '../robot/difficulty';
 import { resolveRobotDifficulty } from '../robot/difficulty';
-import { validReview, type Review } from '../review/decision';
+import { ATTEMPT_LIMIT, validAttempts, validReview, type Attempt, type Review } from '../review/decision';
 import type { TileType } from '../engine/types';
 
 const KEYS = {
@@ -100,6 +100,9 @@ function readSummary(item: GameSummary): GameSummary[] {
   const { date, winner, turns, ghostType, ghostValue, review } = item;
   const summary: GameSummary = { date, winner, turns, ghostType, ghostValue };
   if (review && validReview(review)) {
+    for (const step of review.steps) {
+      if (step.recent !== undefined) step.recent = validAttempts(step);
+    }
     summary.review = { version: 1, seed: review.seed, steps: review.steps };
     // Bad or missing continuation data must not disable the public step-by-step review.
     if (Array.isArray(review.live) && review.live.length === review.steps.length) summary.review.live = review.live;
@@ -130,14 +133,16 @@ export function saveGameSummary(summary: GameSummary): boolean {
 }
 
 /** Only advance this step. Another tab may have finished a game since the review opened. */
-export function recordPracticeAttempt(item: GameSummary, index: number): boolean {
+export function recordPracticeAttempt(item: GameSummary, index: number, attempt?: Attempt): boolean {
   const step = item.review?.steps[index];
   if (!step) return false;
   const history = loadGameHistory();
   const match = history.find(g => g.date === item.date && g.review?.seed === item.review?.seed);
   const stored = match?.review?.steps[index];
   step.attempts = Math.max(stored?.attempts ?? 0, step.attempts) + 1;
+  if (attempt) step.recent = [...(stored?.recent ?? step.recent ?? []), attempt].slice(-ATTEMPT_LIMIT);
   if (!stored) return false;
   stored.attempts = step.attempts;
+  if (attempt) stored.recent = step.recent;
   return saveGameHistory(history);
 }

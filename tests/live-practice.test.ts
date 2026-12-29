@@ -10,7 +10,7 @@ import { loadGameHistory, markTutorialSeen, saveGameSummary } from '../src/stora
 
 vi.mock('../src/engine/shanten-cache', async importOriginal => ({
   ...await importOriginal<typeof import('../src/engine/shanten-cache')>(),
-  ensureCache: async () => 1, hasCachedVersion: async () => true,
+  ensureCache: () => new Promise<number>(() => {}),
 }));
 vi.mock('../src/engine/compute-client', () => ({
   initComputeWorker: async () => {},
@@ -48,6 +48,19 @@ afterEach(() => {
 });
 
 describe('实战续练', () => {
+  it('缓存未完成时仍能发牌、结算和重播，历史只记录一次', async () => {
+    markTutorialSeen();
+    wrapper = mount(GameView, { attachTo: document.body });
+    await wrapper.get('#game-seed').setValue('5716');
+    await click('开始新游戏');
+    expect(wrapper.get('.discard-advisor details').attributes('open')).toBeUndefined();
+    await click('自摸胡！', '.action-panel');
+    expect(document.querySelector('.action-panel .btn--hu')).toBeNull();
+    expect(loadGameHistory()).toHaveLength(1);
+    await click('重播本局', '.result-card');
+    expect(document.querySelector('.action-panel .btn--hu')).toBeTruthy();
+    expect(loadGameHistory()).toHaveLength(1);
+  });
   it('点击进入不计次数，首次决策计一次，结算和重试不覆盖原局，退出回到同一步', async () => {
     const game = await review();
     await click('从这步实战', 'dialog');
@@ -64,6 +77,7 @@ describe('实战续练', () => {
     const history = loadGameHistory();
     expect(history).toHaveLength(1);
     expect(history[0].review?.steps[0].attempts).toBe(1);
+    expect(history[0].review?.steps[0].recent).toMatchObject([{ mode: 'live', choice: { kind: 'hu' } }]);
     expect(history[0].review?.live?.[0]).toEqual(captureLiveState(game, 0, []));
   });
 
@@ -78,6 +92,7 @@ describe('实战续练', () => {
   it('多次打开 AI 追问保留手写内容，不会自动提交', async () => {
     await review();
     await click('从这步实战', 'dialog');
+    await wrapper.get('.discard-advisor summary').trigger('click');
     await click('问 AI 为什么', '.discard-advisor');
     const input = wrapper.get('textarea#ai-question');
     expect((input.element as HTMLTextAreaElement).value).toContain('为什么建议打');

@@ -21,7 +21,10 @@ export function createGame(dealerIndex: number = 0, seed?: number): GameState {
 
   const ghostDraw = drawTile(remaining);
   const ghostTile = ghostDraw.tile!;
-  const wall = [...ghostDraw.wall, ghostTile];
+  // drawTile 从末尾摸牌，开局后数组前六张固定留作马牌。
+  // 沿用发牌后的随机序列，起手和鬼牌种类与旧种子兼容。
+  const wall = ghostDraw.wall;
+  wall.splice(Math.floor(rng() * (wall.length + 1)), 0, ghostTile);
 
   const game: GameState = {
     wall,
@@ -180,19 +183,14 @@ export function anGangPhase(game: GameState, type: TileType, value: number): Gam
   const newMelds = game.melds.map((m, i) =>
     i === game.currentPlayer ? [...m, result.meld] : [...m],
   );
-  const { tile, wall } = drawTile(game.wall);
-  const finalHands = newHands.map((h, i) =>
-    i === game.currentPlayer && tile ? sortHand([...h, tile]) : [...h],
-  );
-  return {
+  return drawPhase({
     ...game,
-    hands: finalHands,
+    hands: newHands,
     melds: newMelds,
-    wall,
-    phase: 'discard',
+    phase: 'draw',
     lastDiscard: null,
-    lastDrawSource: 'gang_replacement',
-  };
+    lastDiscardPlayer: -1,
+  }, 'gang_replacement');
 }
 
 /** 执行加杠（摸牌后，手中有第4张且已碰过该牌） */
@@ -213,21 +211,14 @@ export function jiaGangPhase(game: GameState, type: TileType, value: number): Ga
     i === player ? result.melds : [...m],
   );
 
-  // 加杠后补牌
-  const { tile, wall } = drawTile(game.wall);
-  const finalHands = newHands.map((h, i) =>
-    i === player && tile ? sortHand([...h, tile]) : [...h],
-  );
-
-  return {
+  return drawPhase({
     ...game,
-    hands: finalHands,
+    hands: newHands,
     melds: newMelds,
-    wall,
-    phase: 'discard',
+    phase: 'draw',
     lastDiscard: null,
-    lastDrawSource: 'gang_replacement',
-  };
+    lastDiscardPlayer: -1,
+  }, 'gang_replacement');
 }
 
 export function passReaction(game: GameState, _playerIndex: number): GameState {

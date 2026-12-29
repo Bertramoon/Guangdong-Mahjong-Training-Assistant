@@ -7,6 +7,7 @@
       <strong>打{{ tileLabel(entry.discardTile) }}</strong>
       <p>{{ entry.shanten }} 向听 · 有效进张：{{ entry.acceptanceTiles.length }} 种</p>
       <p>进张：{{ names(entry.acceptanceTiles) }}</p>
+      <p v-if="totals[index]">{{ totals[index] }}</p>
       <p v-if="index === 0 ? comparison.unseenA : comparison.unseenB">未见：{{ unseenNames(index === 0 ? comparison.unseenA : comparison.unseenB) }}</p>
     </div>
     <p>共有：{{ names(comparison.common) }}</p>
@@ -15,9 +16,12 @@
   </section>
 </template>
 <script setup lang="ts">
+import { computed } from 'vue';
+import { visibleText } from '../engine/visibility';
 import { tileLabel, type DiscardComparison, type UnseenTile } from '../ai/followup';
 import type { AcceptanceTile } from '../engine/advisor';
-defineProps<{ comparison: DiscardComparison }>();
+const props = defineProps<{ comparison: DiscardComparison }>();
+const totals = computed(() => [props.comparison.unseenA, props.comparison.unseenB].map(row => row && visibleText(row)));
 const names = (tiles: AcceptanceTile[]) => tiles.length ? tiles.map(tileLabel).join('、') : '无';
 const unseenNames = (tiles?: UnseenTile[]) => tiles?.length ? tiles.map(t => `${tileLabel(t)} ${t.unseen}张`).join('、') : '无';
 </script>

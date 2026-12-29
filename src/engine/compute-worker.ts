@@ -10,6 +10,8 @@ self.onmessage = async (e: MessageEvent) => {
   const msg = e.data;
 
   if (msg.type === 'init') {
+    // IndexedDB 可能很慢或不可用，缓存未命中时直接按需计算。
+    self.postMessage({ type: 'ready' });
     try {
       const stored = await loadFromIndexedDB();
       if (stored && stored.version === CURRENT_CACHE_VERSION && stored.entries.length > 0) {
@@ -18,7 +20,6 @@ self.onmessage = async (e: MessageEvent) => {
     } catch {
       // 缓存加载失败时，后续计算在 worker 线程内回退到递归搜索（仍不阻塞 UI）
     }
-    self.postMessage({ type: 'ready' });
     return;
   }
 

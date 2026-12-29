@@ -4,6 +4,12 @@ import { createGame } from '../../src/engine/game';
 import { captureSnapshot } from '../../src/ai/followup';
 
 describe('hand structure evidence', () => {
+  it('区分牌墙总数和可摸张数，不把马牌算作进张机会', () => {
+    const game = createGame(0, 42);
+    expect(buildUserPrompt(game, 0)).toContain('牌墙剩余：83张，其中可摸77张');
+    game.wall = game.wall.slice(0, 6);
+    expect(captureSnapshot(game).context).toContain('牌墙剩余：6张，其中可摸0张');
+  });
   it('lists real pairs and adjacent or gapped suited tiles, never a three-step gap', () => {
     const hand = [3,6,6,7,8,9].map((value,id) => ({type:'tong' as const,value,id}));
     const evidence = describeHandStructure(hand, 'jian', 1);

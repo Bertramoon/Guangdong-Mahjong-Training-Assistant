@@ -38,8 +38,8 @@ const reactionResult: ReactionAnalysis = {
   mingGangResult: { shanten: 1, acceptanceCount: 2, acceptanceTiles: [] },
 };
 let wrapper: VueWrapper;
-function render(history: GameSummary[], latest = true, ready = Promise.resolve()) {
-  wrapper = mount(GameReview, { attachTo: document.body, global: { stubs: { teleport: true } }, props: { history, latest, saved: true, ready } });
+function render(history: GameSummary[], latest = true) {
+  wrapper = mount(GameReview, { attachTo: document.body, global: { stubs: { teleport: true } }, props: { history, latest, saved: true } });
   return wrapper;
 }
 function button(text: string) {
@@ -59,6 +59,39 @@ afterEach(() => {
 });
 
 describe('复盘练习', () => {
+  it('上次答案在提交后才显示，并比较上次、本次和原局', async () => {
+    const step = discard(4, { attempts: 1, recent: [{ at: 1, mode: 'blind', choice: { kind: 'discard', id: 0 } }] });
+    const w = render([game(step)]);
+    await flushPromises();
+    await button('再练一次').trigger('click');
+    expect(w.text()).not.toContain('上次盲练');
+    expect(w.text()).not.toContain('练习记录');
+    await w.findAll('.piece')[4].trigger('click');
+    await button('确认打二万').trigger('click');
+    expect(w.text()).toContain('上次盲练 · 打一万。这次比上次少 1 向听');
+    expect(w.text()).toContain('和原局牌效相同');
+  });
+
+  it('冷启动可立即练习、提交，后台计算不会切换题目', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    compute.discardRecommendation.mockImplementationOnce(async () => {
+      await pending;
+      return { evaluations: [ev(4, 1, 5), ev(0, 2, 4)] };
+    });
+    const w = render([game(discard(0, { attempts: 1 }), discard(4), discard(0))], false);
+    await button('继续练习').trigger('click');
+    expect(w.text()).toContain('第 2 / 3 步');
+    await w.findAll('.piece')[0].trigger('click');
+    await button('确认打一万').trigger('click');
+    expect(w.text()).toContain('正在计算当时的牌效');
+    finish();
+    await flushPromises();
+    expect(w.text()).toContain('这次练习 · 打一万');
+    expect(w.text()).toContain('原局 · 打二万');
+    expect(w.text()).toContain('推荐出牌');
+  });
+
   it('独立练习隐藏原选择和推荐，确认后展示比较且只记录一次', async () => {
     const w = render([game(discard())], false);
     await button('开始练习').trigger('click');

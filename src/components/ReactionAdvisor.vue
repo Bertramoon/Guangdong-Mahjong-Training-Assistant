@@ -22,6 +22,7 @@
         <template v-if="analysis?.pengResult">
           <p class="metric">碰后若打{{ tileName(analysis.pengResult.bestDiscard) }}：{{ shanten(analysis.pengResult.bestShanten) }}，有效进张 {{ analysis.pengResult.acceptanceCount }} 种。</p>
           <p>{{ pengComparison }}</p>
+          <AcceptanceInfo :visible="visible" :tiles="analysis.pengResult.acceptanceTiles" />
         </template>
         <p v-else-if="analysis">碰后暂无可用的出牌评估。</p>
       </article>
@@ -31,11 +32,12 @@
         <template v-if="analysis?.mingGangResult">
           <p class="metric">补牌前：{{ shanten(analysis.mingGangResult.shanten) }}；理论上 {{ analysis.mingGangResult.acceptanceCount }} 种补牌可降低向听数。</p>
           <p>补到哪张未知，补牌后的出牌与结果不能提前确定。</p>
+          <AcceptanceInfo :visible="visible" :tiles="analysis.mingGangResult.acceptanceTiles" />
         </template>
         <p v-else-if="analysis">明杠后的牌效暂无评估。</p>
       </article>
     </div>
-    <p class="note">向听数是距离听牌的估计，越小越接近；0 表示预计听牌。进张按牌种统计，未扣除已见牌，不是剩余张数或胜率。算法未评估十三幺、番数和对手进度；向听数相同也不能判定哪种操作更好。本游戏只能自摸，不能靠别人打出的牌胡。</p>
+    <p class="note">向听数越小，离听牌越近。0 表示预计听牌。理论进张按牌种统计，未扣除已见牌。未见张数另列，不代表胜率。算法未评估十三幺、番数和对手进度。向听数相同也不能判定哪种操作更好。本游戏只能自摸，不能靠别人打出的牌胡。</p>
   </section>
 </template>
 
@@ -44,7 +46,9 @@ import { computed } from 'vue';
 import type { ReactionAnalysis } from '../engine/advisor';
 import { getTileName } from '../engine/tile';
 import type { Tile, TileType } from '../engine/types';
-const props = defineProps<{ analysis: ReactionAnalysis | null; discardedTile: Tile; canPeng: boolean; canMingGang: boolean; loading: boolean; review?: boolean; ghostType?: TileType; ghostValue?: number }>();
+import type { Visible } from '../engine/visibility';
+import AcceptanceInfo from './AcceptanceInfo.vue';
+const props = defineProps<{ analysis: ReactionAnalysis | null; discardedTile: Tile; canPeng: boolean; canMingGang: boolean; loading: boolean; review?: boolean; ghostType?: TileType; ghostValue?: number; visible?: Visible }>();
 const tileName = getTileName;
 const shanten = (n: number) => n < 0 ? `算法值 ${n}` : n === 0 ? '0 向听（预计听牌）' : `${n} 向听`;
 const ghostInPlay = computed(() => props.discardedTile.type === props.ghostType && props.discardedTile.value === props.ghostValue);
