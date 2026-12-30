@@ -11,11 +11,13 @@ export interface Attempt { choice: Choice; mode: 'blind' | 'live'; at: number }
 export const ATTEMPT_LIMIT = 10;
 
 // V1 uses the physical tile IDs from createAllTiles. Never serialize a GameState.
-export interface Decision {
+export interface Position {
   turn: number;
   hand: number[];
   melds: { type: MeldType; ids: number[] }[][];
   discards: number[][];
+}
+export interface Decision extends Position {
   from: number | null;
   canHu: boolean;
   choice: Choice;
@@ -35,12 +37,18 @@ const deck = createAllTiles();
 export const tileById = (id: number) => deck[id];
 const ids = (tiles: Tile[]) => tiles.map(t => t.id);
 
-export function captureDecision(game: GameState, choice: Choice, canHu: boolean): Decision {
+export function capturePosition(game: GameState): Position {
   return {
     turn: game.turnCount,
     hand: ids(game.hands[0]),
     melds: game.melds.map(row => row.map(m => ({ type: m.type, ids: ids(m.tiles) }))),
     discards: game.discards.map(ids),
+  };
+}
+
+export function captureDecision(game: GameState, choice: Choice, canHu: boolean): Decision {
+  return {
+    ...capturePosition(game),
     from: game.phase === 'reaction' ? game.lastDiscardPlayer : null,
     canHu: game.phase === 'discard' && canHu,
     choice,
@@ -91,10 +99,9 @@ function validIds(row: unknown): row is number[] {
     row.every(id => Number.isInteger(id) && id >= 0 && id < deck.length);
 }
 
-function validDecision(step: Decision): boolean {
+export function validPosition(step: Position): boolean {
   if (!step || !Number.isSafeInteger(step.turn) || step.turn < 0 ||
-    !Number.isSafeInteger(step.attempts) || step.attempts < 0 || typeof step.canHu !== 'boolean' ||
-    !validIds(step.hand) || !step.choice || typeof step.choice !== 'object' ||
+    !validIds(step.hand) ||
     !Array.isArray(step.discards) || step.discards.length !== 4 || !step.discards.every(validIds) ||
     !Array.isArray(step.melds) || step.melds.length !== 4 ||
     !step.melds.every(row => Array.isArray(row) && row.length <= 4 && row.every(m =>
@@ -102,7 +109,12 @@ function validDecision(step: Decision): boolean {
       m.ids.length === (m.type === 'peng' ? 3 : 4) &&
       m.ids.every((id: number) => tilesEqual(deck[id], deck[m.ids[0]]))))) return false;
   const visible = [...step.hand, ...step.discards.flat(), ...step.melds.flat().flatMap(m => m.ids)];
-  if (new Set(visible).size !== visible.length) return false;
+  return new Set(visible).size === visible.length;
+}
+
+function validDecision(step: Decision): boolean {
+  if (!validPosition(step) || !Number.isSafeInteger(step.attempts) || step.attempts < 0 ||
+    typeof step.canHu !== 'boolean' || !step.choice || typeof step.choice !== 'object') return false;
   if (step.from !== null && (![1, 2, 3].includes(step.from) || !step.discards[step.from].length || step.canHu)) return false;
   if (step.hand.length + 3 * step.melds[0].length !== (step.from === null ? 14 : 13)) return false;
   const { choice } = step;

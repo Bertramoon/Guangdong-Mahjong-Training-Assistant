@@ -41,6 +41,7 @@ const DEFAULT_AI_CONFIG: AIProviderConfig = {
 };
 
 export interface GameSummary {
+  roundId?: string;
   date: string;
   winner: number | null;
   turns: number;
@@ -99,6 +100,7 @@ function readSummary(item: GameSummary): GameSummary[] {
     !Number.isInteger(item.ghostValue) || item.ghostValue < 1 || item.ghostValue > maxValue[item.ghostType]) return [];
   const { date, winner, turns, ghostType, ghostValue, review } = item;
   const summary: GameSummary = { date, winner, turns, ghostType, ghostValue };
+  if (typeof item.roundId === 'string' && item.roundId) summary.roundId = item.roundId;
   if (review && validReview(review)) {
     for (const step of review.steps) {
       if (step.recent !== undefined) step.recent = validAttempts(step);
@@ -129,7 +131,9 @@ export function saveGameHistory(history: GameSummary[]): boolean {
 }
 
 export function saveGameSummary(summary: GameSummary): boolean {
-  return saveGameHistory([summary, ...loadGameHistory()]);
+  const history = loadGameHistory();
+  if (summary.roundId && history.some(g => g.roundId === summary.roundId)) return true;
+  return saveGameHistory([summary, ...history]);
 }
 
 /** Only advance this step. Another tab may have finished a game since the review opened. */
@@ -137,7 +141,8 @@ export function recordPracticeAttempt(item: GameSummary, index: number, attempt?
   const step = item.review?.steps[index];
   if (!step) return false;
   const history = loadGameHistory();
-  const match = history.find(g => g.date === item.date && g.review?.seed === item.review?.seed);
+  const match = history.find(g => item.roundId ? g.roundId === item.roundId :
+    g.date === item.date && g.review?.seed === item.review?.seed);
   const stored = match?.review?.steps[index];
   step.attempts = Math.max(stored?.attempts ?? 0, step.attempts) + 1;
   if (attempt) step.recent = [...(stored?.recent ?? step.recent ?? []), attempt].slice(-ATTEMPT_LIMIT);

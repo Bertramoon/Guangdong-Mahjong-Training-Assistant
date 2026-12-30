@@ -11,7 +11,7 @@
           <BasicsLessons v-if="lessons" @close="showLessons(false)" />
           <template v-else-if="step === 0">
             <p class="lead">第一次打广东麻将？先认识牌，再动手练一次出牌和碰杠。</p>
-            <p>这是独立练习，不会操作你的真实牌局。在对局中打开时，机器人仍可能继续行动。随时可以跳过，之后从「新手引导」重新打开。</p>
+            <p>这是独立练习。打开引导时牌局会暂停，关闭后继续。随时可以跳过，之后从「新手引导」重新打开。</p>
             <div class="lesson-note">本游戏采用广东推倒胡的一个规则版本：不能吃，只能自摸胡牌。各地玩法可能不同。</div>
             <button class="text-button" @click="showLessons(true)">零基础？先练 6 个小问题 ›</button>
           </template>

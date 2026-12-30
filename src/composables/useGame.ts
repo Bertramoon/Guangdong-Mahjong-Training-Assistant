@@ -1,16 +1,16 @@
 import { ref, computed, watch, getCurrentScope, onScopeDispose } from 'vue';
 import type { Ref } from 'vue';
 import type { GameState, Tile, TileType } from '../engine/types';
+import type { Round } from '../storage/round';
 import type { AppSettings } from '../storage/store';
 import {
   createGame, drawPhase, discardPhase,
   pengPhase, mingGangPhase, jiaGangPhase, anGangPhase,
-  checkReactions, passReaction, nextPlayerAfter,
-  RESERVED_HORSE_TILE_COUNT,
+  passReaction, RESERVED_HORSE_TILE_COUNT,
 } from '../engine/game';
 import { isSelfHu } from '../engine/hu';
 import { getTileName } from '../engine/tile';
-import { canJiaGang, getJiaGangCandidates, canAnGang, getAnGangCandidates, canPeng, canMingGang } from '../engine/meld';
+import { getJiaGangCandidates, getAnGangCandidates, canPeng, canMingGang } from '../engine/meld';
 import { robotDiscard, robotShouldPeng, robotShouldMingGang, robotShouldJiaGang } from '../robot/robot';
 import { shouldPlaySmart } from '../robot/difficulty';
 import type { DiscardRecommendation, ReactionAnalysis } from '../engine/advisor';
@@ -26,8 +26,11 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
   const gameLog = ref<string[]>([]);
   const isProcessing = ref(false);
   const dealerIndex = ref(0);
+  const roundId = ref('');
   const decisions: Decision[] = [];
   const liveStates: LiveState[] = [];
+  let followUp: Round['followUp'] = null;
+  let paused = false;
   let practiced = false;
   let disposed = false;
   // 人类操作或重新开局后，旧回合的定时器和异步计算不能再写回牌桌。
@@ -55,6 +58,53 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
     }
     decisions.push(captureDecision(game, choice, canHuNow.value));
     liveStates.push(captureLiveState(game, dealerIndex.value, highlightedTileIds.value));
+  }
+
+  // 引擎每步都返回新牌局。收回桌面前复制会继续增长的记录数组。
+  function snapshot(): Round {
+    return {
+      game: gameState.value!, roundId: roundId.value, dealer: dealerIndex.value, selected: selectedTile.value?.id ?? null,
+      highlighted: [...highlightedTileIds.value], canHu: canHuNow.value, followUp,
+      log: [...gameLog.value], decisions: [...decisions], liveStates: [...liveStates],
+    };
+  }
+
+  function setPaused(value: boolean) {
+    if (paused === value) return;
+    paused = value;
+    const id = beginTurn();
+    const game = gameState.value;
+    if (!value && game && (game.currentPlayer !== 0 || game.phase === 'draw' ||
+        (game.phase === 'reaction' && game.lastDiscardPlayer === 0))) {
+      void autoPlayUntilPlayer(id);
+    }
+  }
+
+  function leaveTable() {
+    beginTurn();
+    gameState.value = null;
+    selectedTile.value = null;
+    paused = false;
+    followUp = null;
+    dealerIndex.value = 0;
+    decisions.length = liveStates.length = 0;
+  }
+
+  function resumeRound(round: Round) {
+    const { game } = round;
+    paused = true;
+    roundId.value = round.roundId;
+    dealerIndex.value = round.dealer;
+    decisions.splice(0, decisions.length, ...round.decisions);
+    liveStates.splice(0, liveStates.length, ...round.liveStates);
+    highlightedTileIds.value = [...round.highlighted];
+    selectedTile.value = game.hands[0].find(t => t.id === round.selected) ?? null;
+    gameLog.value = [...round.log];
+    followUp = round.followUp;
+    lastHuResult.value = null;
+    gameState.value = game;
+    updateActions(game, round.canHu);
+    setPaused(false);
   }
 
   /** A fresh practice table starts at a decision, without dealing or drawing. */
@@ -225,6 +275,10 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
 
   function startNewGame(seed?: number, advanceDealer: boolean = true) {
     beginTurn();
+    // 种子可以重播。每次开局分配新编号，续局沿用存档编号。
+    roundId.value = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    paused = false;
+    followUp = null;
     const previous = gameState.value;
     if (advanceDealer && previous?.phase === 'hu' && previous.winner !== null && previous.winner >= 0) {
       dealerIndex.value = previous.winner;
@@ -253,6 +307,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
   }
 
   function selectTile(tile: Tile) {
+    if (paused) return;
     if (!gameState.value || gameState.value.currentPlayer !== 0) return;
     if (gameState.value.phase !== 'discard') return;
     if (!gameState.value.hands[0].some(t => t.id === tile.id)) return;
@@ -264,6 +319,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
   }
 
   function playerDiscard() {
+    if (paused) return;
     const game = gameState.value;
     if (!game || !selectedTile.value) return;
     if (game.currentPlayer !== 0 || game.phase !== 'discard') return;
@@ -284,14 +340,14 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
     if (next.phase === 'reaction') {
       setTimeout(() => {
         if (expired(id)) return;
-        handleRobotReactions(next, id)
-          .then(() => autoPlayUntilPlayer(id))
+        autoPlayUntilPlayer(id)
           .catch(err => console.error('robot reactions error', err));
       }, 0);
     }
   }
 
   function playerPeng() {
+    if (paused) return;
     const game = gameState.value;
     if (!game || !game.lastDiscard || game.phase !== 'reaction' || game.lastDiscardPlayer === 0 ||
         game.currentPlayer !== 0 || !canPeng(game.hands[0], game.lastDiscard)) return;
@@ -305,6 +361,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
   }
 
   function playerMingGang() {
+    if (paused) return;
     const game = gameState.value;
     if (!game || !game.lastDiscard || game.phase !== 'reaction' || game.lastDiscardPlayer === 0 ||
         game.currentPlayer !== 0 || !canMingGang(game.hands[0], game.lastDiscard)) return;
@@ -327,6 +384,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
   }
 
   function playerJiaGang(type: TileType, value: number) {
+    if (paused) return;
     const game = gameState.value;
     if (!game || game.currentPlayer !== 0 || game.phase !== 'discard' ||
         !jiaGangOptions.value.some(t => t.type === type && t.value === value)) return;
@@ -342,6 +400,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
   }
 
   function playerAnGang(type: TileType, value: number) {
+    if (paused) return;
     const game = gameState.value;
     if (!game || game.currentPlayer !== 0 || game.phase !== 'discard' ||
         !anGangOptions.value.some(t => t.type === type && t.value === value)) return;
@@ -359,6 +418,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
   }
 
   function playerPass() {
+    if (paused) return;
     const game = gameState.value;
     if (!game || game.phase !== 'reaction' || game.currentPlayer !== 0 || game.lastDiscardPlayer === 0) return;
     const next = passReaction(game, 0);
@@ -382,6 +442,7 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
   }
 
   function playerHu() {
+    if (paused) return;
     const game = gameState.value;
     if (!game || game.currentPlayer !== 0 || game.phase !== 'discard' || !canHuNow.value ||
         !isSelfHu(game.hands[0], game.ghostType, game.ghostValue)) return;
@@ -424,71 +485,40 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
     return robotDiscard(hand, ghostType, ghostValue, Math.random, false);
   }
 
-  async function handleRobotReactions(game: GameState, id: number): Promise<void> {
-    if (!game.lastDiscard) return;
-    const discardPlayer = game.lastDiscardPlayer;
+  function offerToPlayer(game: GameState) {
+    const tile = game.lastDiscard!;
+    if (!canPeng(game.hands[0], tile)) return false;
+    gameState.value = { ...game, phase: 'reaction', currentPlayer: 0 };
+    highlightedTileIds.value = game.hands[0]
+      .filter(t => t.type === tile.type && t.value === tile.value).map(t => t.id);
+    return true;
+  }
 
-    // Check robots in counter-clockwise order: after player 0 (South) → East(3), North(2), West(1)
-    for (const i of [3, 2, 1]) {
-      if (i === discardPlayer) continue;
-      const hand = game.hands[i];
-
-      // Check mingGang first (higher priority)
-      if (robotShouldMingGang(hand, game.lastDiscard)) {
-        const afterGang = mingGangPhase(game, i);
-        addLog(`机器人${i}明杠了: ${getTileName(game.lastDiscard)}`);
-        gameState.value = afterGang;
-        // Gang: draw then discard
-        if (afterGang.phase === 'draw') {
-          const afterDraw = drawPhase(afterGang, 'gang_replacement');
-          gameState.value = afterDraw;
-          if (afterDraw.phase === 'discard') {
-            const tile = await chooseRobotDiscard(afterDraw.hands[i], afterDraw.ghostType, afterDraw.ghostValue);
-            if (expired(id)) return;
-            const afterDiscard = discardPhase(afterDraw, tile);
-            addLog(`机器人${i}打出: ${getTileName(tile)}`);
-            // 机器人杠后续打的牌，玩家可能能碰/杠（与 executeRobotTurn 的延续路径一致）
-            if (canPeng(afterDiscard.hands[0], tile) || canMingGang(afterDiscard.hands[0], tile)) {
-              gameState.value = { ...afterDiscard, phase: 'reaction', currentPlayer: 0 };
-              highlightedTileIds.value = afterDiscard.hands[0]
-                .filter(t => t.type === tile.type && t.value === tile.value)
-                .map(t => t.id);
-              return;
-            }
-            gameState.value = afterDiscard;
-          }
-        }
-        return;
-      }
-
-      // Then check peng
-      if (robotShouldPeng(hand, game.lastDiscard)) {
-        const afterPeng = pengPhase(game, i);
-        addLog(`机器人${i}碰了: ${getTileName(game.lastDiscard)}`);
-        gameState.value = afterPeng;
-        // Peng: must discard
-        if (afterPeng.phase === 'discard') {
-          const tile = await chooseRobotDiscard(afterPeng.hands[i], afterPeng.ghostType, afterPeng.ghostValue);
-          if (expired(id)) return;
-          const afterDiscard = discardPhase(afterPeng, tile);
-          addLog(`机器人${i}打出: ${getTileName(tile)}`);
-          // 机器人碰后续打的牌，玩家可能能碰/杠（与 executeRobotTurn 的延续路径一致）
-          if (canPeng(afterDiscard.hands[0], tile) || canMingGang(afterDiscard.hands[0], tile)) {
-            gameState.value = { ...afterDiscard, phase: 'reaction', currentPlayer: 0 };
-            highlightedTileIds.value = afterDiscard.hands[0]
-              .filter(t => t.type === tile.type && t.value === tile.value)
-              .map(t => t.id);
-            return;
-          }
-          gameState.value = afterDiscard;
-        }
-        return;
-      }
+  // 先提交碰杠和补牌，再等待机器人选牌。中断时只需恢复待出的这一张。
+  function claimDiscard(game: GameState) {
+    const tile = game.lastDiscard!;
+    for (const d of [3, 2, 1]) {
+      const i = (game.lastDiscardPlayer + d) % 4;
+      if (!i) continue;
+      const gang = robotShouldMingGang(game.hands[i], tile);
+      if (!gang && !robotShouldPeng(game.hands[i], tile)) continue;
+      const next = gang ? drawPhase(mingGangPhase(game, i), 'gang_replacement') : pengPhase(game, i);
+      addLog(`机器人${i}${gang ? '明杠' : '碰'}了: ${getTileName(tile)}`);
+      followUp = next.phase === 'discard' ? 'claim' : null;
+      gameState.value = next;
+      return true;
     }
+    return false;
+  }
 
-    // No robot reacts - pass for everyone (advance to next player's draw phase)
-    const next = passReaction(gameState.value!, 0);
-    gameState.value = next;
+  async function finishMeld(game: GameState, id: number) {
+    const player = game.currentPlayer;
+    const tile = await chooseRobotDiscard(game.hands[player], game.ghostType, game.ghostValue);
+    if (expired(id)) return;
+    const after = discardPhase(game, tile);
+    addLog(`机器人${player}打出: ${getTileName(tile)}`);
+    followUp = null;
+    if (!offerToPlayer(after)) gameState.value = after;
   }
 
   async function executeRobotTurn(id: number): Promise<void> {
@@ -499,6 +529,10 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
     const player = game.currentPlayer;
 
     try {
+      if (followUp) {
+        await finishMeld(game, id);
+        return;
+      }
       const afterDraw = game.phase === 'draw' ? drawPhase(game) : game;
       if (game.phase === 'draw') {
         gameState.value = afterDraw;
@@ -532,17 +566,10 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
           const { type, value } = candidates[0];
           const afterJiaGang = jiaGangPhase(afterDraw, type, value);
           addLog(`机器人${player}加杠: ${getTileName({ type, value, id: -1 })}`);
+          followUp = afterJiaGang.phase === 'discard' ? 'added' : null;
           gameState.value = afterJiaGang;
           await delay(500);
-          if (expired(id)) return;
-          // Must discard after jiaGang
-          if (afterJiaGang.phase === 'discard') {
-            const tile = await chooseRobotDiscard(afterJiaGang.hands[player], afterJiaGang.ghostType, afterJiaGang.ghostValue);
-            if (expired(id)) return;
-            const afterDiscard = discardPhase(afterJiaGang, tile);
-            addLog(`机器人${player}打出: ${getTileName(tile)}`);
-            gameState.value = afterDiscard;
-          }
+          if (!expired(id) && followUp) await finishMeld(afterJiaGang, id);
           return;
         }
       }
@@ -553,69 +580,11 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
       const afterDiscard = discardPhase(afterDraw, tile);
       addLog(`机器人${player}打出: ${getTileName(tile)}`);
 
-      // Check if human player can react to this discard
-      if (canPeng(afterDiscard.hands[0], tile) || canMingGang(afterDiscard.hands[0], tile)) {
-        gameState.value = { ...afterDiscard, phase: 'reaction', currentPlayer: 0 };
-        highlightedTileIds.value = afterDiscard.hands[0]
-          .filter(t => t.type === tile.type && t.value === tile.value)
-          .map(t => t.id);
-        return; // Stop auto-play, wait for human decision
+      if (offerToPlayer(afterDiscard)) return;
+      if (claimDiscard(afterDiscard)) {
+        if (followUp) await finishMeld(gameState.value!, id);
+        return;
       }
-
-      // Check if other robots can react (in counter-clockwise order, skipping human)
-      let g: GameState = afterDiscard;
-      const robotReactionOrder = [3, 2, 1].map(d => (player + d) % 4).filter(i => i !== 0);
-      for (const i of robotReactionOrder) {
-        if (i === player) continue;
-        if (robotShouldMingGang(g.hands[i], tile)) {
-          g = mingGangPhase(g, i);
-          addLog(`机器人${i}明杠了: ${getTileName(tile)}`);
-          gameState.value = g;
-          if (g.phase === 'draw') {
-            const rd = drawPhase(g, 'gang_replacement');
-            gameState.value = rd;
-            if (rd.phase === 'discard') {
-              const rdTile = await chooseRobotDiscard(rd.hands[i], rd.ghostType, rd.ghostValue);
-              if (expired(id)) return;
-              g = discardPhase(rd, rdTile);
-              addLog(`机器人${i}打出: ${getTileName(rdTile)}`);
-              gameState.value = g;
-              // Check if human can react to gang player's discard
-              if (canPeng(g.hands[0], rdTile) || canMingGang(g.hands[0], rdTile)) {
-                gameState.value = { ...g, phase: 'reaction', currentPlayer: 0 };
-                highlightedTileIds.value = g.hands[0]
-                  .filter(t => t.type === rdTile.type && t.value === rdTile.value)
-                  .map(t => t.id);
-                return;
-              }
-            }
-          }
-          return;
-        }
-        if (robotShouldPeng(g.hands[i], tile)) {
-          g = pengPhase(g, i);
-          addLog(`机器人${i}碰了: ${getTileName(tile)}`);
-          gameState.value = g;
-          if (g.phase === 'discard') {
-            const rdTile = await chooseRobotDiscard(g.hands[i], g.ghostType, g.ghostValue);
-            if (expired(id)) return;
-            g = discardPhase(g, rdTile);
-            addLog(`机器人${i}打出: ${getTileName(rdTile)}`);
-            gameState.value = g;
-            // Check if human can react to peng player's discard
-            if (canPeng(g.hands[0], rdTile) || canMingGang(g.hands[0], rdTile)) {
-              gameState.value = { ...g, phase: 'reaction', currentPlayer: 0 };
-              highlightedTileIds.value = g.hands[0]
-                .filter(t => t.type === rdTile.type && t.value === rdTile.value)
-                .map(t => t.id);
-              return;
-            }
-          }
-          return;
-        }
-      }
-
-      // No reactions
       gameState.value = afterDiscard;
       await delay(300);
     } finally {
@@ -624,6 +593,11 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
   }
 
   async function autoPlayUntilPlayer(id: number): Promise<void> {
+    if (expired(id)) return;
+    const start = gameState.value;
+    if (start?.phase === 'reaction' && start.lastDiscardPlayer === 0 && !claimDiscard(start)) {
+      gameState.value = passReaction(start, 0);
+    }
     while (
       !expired(id) &&
       gameState.value &&
@@ -662,6 +636,8 @@ export function useGame(settings: Ref<AppSettings>, onPracticeChoice?: (choice: 
     decisions,
     liveStates,
     startPractice,
+    snapshot, setPaused, leaveTable, resumeRound,
+    roundId,
     selectedTile,
     gameLog,
     isProcessing,

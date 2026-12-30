@@ -4,32 +4,43 @@
   <div v-show="!branch" ref="table" class="game-view">
     <div v-if="!gameState" class="start-screen" :inert="showTutorial">
       <h1>广东麻将训练助手</h1>
-      <div class="seed-panel">
-        <label for="game-seed" class="seed-label">种子号（留空随机生成）</label>
-        <input
-          id="game-seed"
-          v-model="seedInput"
-          class="seed-input"
-          type="text"
-          placeholder="输入种子号重播牌局"
-          :aria-invalid="!!seedError"
-          :aria-describedby="seedError ? 'seed-error' : undefined"
-          @input="seedError = ''"
-          @keyup.enter="handleStart"
-        />
-        <p v-if="seedError" id="seed-error" class="start-message start-error" role="alert">{{ seedError }}</p>
-        <button class="btn btn--primary btn--lg" @click="handleStart">
-          开始新游戏
-        </button>
-        <p v-if="cacheStatus === 'loading'" class="start-message" role="status">
-          正在后台准备牌效数据<span v-if="cacheTotal">（{{ Math.floor(cacheCount / cacheTotal * 100) }}%）</span>，可以直接开局。
-        </p>
-        <p v-else-if="cacheStatus === 'none'" class="start-message">牌效数据未能预先准备，仍可开始游戏，首次计算可能较慢。</p>
-        <div class="start-links">
-          <button class="btn btn--secondary" type="button" @click="openTutorial">新手引导与规则</button>
-          <button class="btn btn--secondary" type="button" @click="reviewMode = 'history'">复盘与练习</button>
-          <button class="btn btn--secondary" type="button" @click="reviewMode = 'growth'">我的进步</button>
+      <div class="start-options" :class="{ 'has-round': saved }">
+        <section v-if="saved" class="resume-card" aria-labelledby="resume-title">
+          <div class="resume-heading">
+            <h2 id="resume-title">未完成的牌局</h2>
+            <button class="btn btn--ghost abandon" @click="menu = 'abandon'">放弃本局</button>
+          </div>
+          <p>{{ summary }}</p>
+          <button class="btn btn--primary btn--lg resume" @click="continueGame">继续上局</button>
+        </section>
+        <div class="seed-panel">
+          <label for="game-seed" class="seed-label">种子号（留空随机生成）</label>
+          <input
+            id="game-seed"
+            v-model="seedInput"
+            class="seed-input"
+            type="text"
+            placeholder="输入种子号重播牌局"
+            :aria-invalid="!!seedError"
+            :aria-describedby="seedError ? 'seed-error' : undefined"
+            @input="seedError = ''"
+            @keyup.enter="handleStart"
+          />
+          <p v-if="seedError" id="seed-error" class="start-message start-error" role="alert">{{ seedError }}</p>
+          <button class="btn btn--lg" :class="saved ? 'btn--secondary' : 'btn--primary'" @click="handleStart">
+            开始新游戏
+          </button>
         </div>
+      </div>
+      <p v-if="warning" class="start-message start-error" role="alert">{{ warning }}{{ saved ? ' 退出前请先确认已保存。' : '' }}</p>
+      <p v-else-if="cacheStatus === 'loading'" class="start-message" role="status">
+        正在后台准备牌效数据<span v-if="cacheTotal">（{{ Math.floor(cacheCount / cacheTotal * 100) }}%）</span>，可以直接开局。
+      </p>
+      <p v-else-if="cacheStatus === 'none'" class="start-message">牌效数据未能预先准备，仍可开始游戏，首次计算可能较慢。</p>
+      <div class="start-links">
+        <button class="btn btn--secondary" type="button" @click="openTutorial">新手引导与规则</button>
+        <button class="btn btn--secondary" type="button" @click="reviewMode = 'history'">复盘与练习</button>
+        <button class="btn btn--secondary" type="button" @click="reviewMode = 'growth'">我的进步</button>
       </div>
     </div>
 
@@ -38,6 +49,7 @@
         <div class="top-bar-info">
           <span class="ghost-badge">鬼牌: {{ ghostName }}</span>
           <span v-if="startAt" class="ghost-badge">实战续练 · 第 {{ startAt.number }} 步</span>
+          <span v-else-if="warning" class="save-warning" role="alert">{{ active ? '未保存 · 点暂停查看' : warning }}</span>
           <span v-else class="seed-badge">种子: {{ gameState.seed }}</span>
         </div>
         <div class="top-bar-actions">
@@ -49,6 +61,7 @@
             <button class="btn btn--secondary btn--sm" @click="reviewMode = 'latest'">复盘练习</button>
             <button class="btn btn--primary btn--sm" @click="handleNewGame">再来一局</button>
           </template>
+          <button v-if="active && !startAt" class="btn btn--ghost btn--sm pause" @click="pause">暂停</button>
           <button class="btn btn--ghost btn--sm" type="button" @click="openTutorial">新手引导</button>
           <button class="btn btn--ghost btn--sm" @click="showSettings = true">⚙ 设置</button>
         </div>
@@ -149,6 +162,8 @@
       />
     </div>
 
+    <RoundDialog v-if="menu" :mode="menu" :summary="summary" :error="warning"
+      @cancel="menu = null" @confirm="confirmMenu" />
     <SettingsModal
       :show="showSettings"
       :config="aiConfig"
@@ -174,6 +189,8 @@ import { getTileName } from '../engine/tile';
 import { visibleCounts } from '../engine/visibility';
 import type { Tile } from '../engine/types';
 import AIAnalysisPanel from './AIAnalysisPanel.vue';
+import RoundDialog from './RoundDialog.vue';
+import { useRoundSession } from '../composables/useRoundSession';
 import SettingsModal from './SettingsModal.vue';
 import { useAIConversation } from '../composables/useAIConversation';
 import {
@@ -213,6 +230,7 @@ function leavePractice() {
 }
 const appSettings = ref<AppSettings>(loadSettings());
 
+const play = useGame(appSettings, props.startAt ? choice => emit('practiced', choice) : undefined);
 const {
   gameState,
   decisions,
@@ -243,7 +261,7 @@ const {
   discardAdviceError,
   reactionAdvice,
   reactionAdviceLoading,
-} = useGame(appSettings, props.startAt ? choice => emit('practiced', choice) : undefined);
+} = play;
 
 const { loadCache, cacheStatus, cacheCount, cacheTotal } = useShantenCache();
 const visible = computed(() => gameState.value ? visibleCounts(gameState.value) : undefined);
@@ -279,6 +297,8 @@ onUnmounted(() => {
 });
 
 const showSettings = ref(false);
+const { saved, damaged, warning, menu, active, summary, pause, goHome, abandon } =
+  useRoundSession(play, !!props.startAt, computed(() => showTutorial.value || showSettings.value));
 const reviewMode = ref<'history' | 'latest' | 'growth' | null>(null);
 const history = ref<GameSummary[]>(props.startAt ? [] : loadGameHistory());
 const historySaved = ref(true);
@@ -342,20 +362,27 @@ const drawerTabs = [
 
 // Android 返回键：仅当前牌桌响应。重试与退出时释放续练实例的监听器。
 let backListener: { remove: () => Promise<void> } | undefined;
+let pauseListener: typeof backListener;
 let unmounted = false;
 onUnmounted(() => {
   unmounted = true;
   void backListener?.remove();
+  void pauseListener?.remove();
 });
 onMounted(() => {
   if (!Capacitor.isNativePlatform()) return;
   void (async () => {
     const { App } = await import('@capacitor/app');
     const { Toast } = await import('@capacitor/toast');
+    if (!props.startAt) {
+      pauseListener = await App.addListener('pause', pause);
+      if (unmounted) { void pauseListener.remove(); return; }
+    }
     let exitArmed = false;
     let armTimer: ReturnType<typeof setTimeout> | undefined;
     backListener = await App.addListener('backButton', () => {
       if (branch.value || unmounted) return;
+      if (menu.value) { menu.value = null; return; }
       if (reviewMode.value) { reviewMode.value = null; return; }
       if (showTutorial.value) { closeTutorial(); return; }
       const resultOpen = (gameState.value?.phase === 'hu' || gameState.value?.phase === 'draw_end') && !revealMode.value;
@@ -364,6 +391,7 @@ onMounted(() => {
         return;
       }
       if (props.startAt && !showSettings.value && !revealMode.value) { emit('leave'); return; }
+      if (active.value && !showSettings.value) { pause(); return; }
       const action = resolveBackAction({
         settingsOpen: showSettings.value,
         gameResultOpen: resultOpen,
@@ -405,9 +433,30 @@ function handleStart() {
     return;
   }
   seedError.value = '';
+  if (saved.value || damaged.value) { menu.value = 'replace'; return; }
   seedInput.value = '';
   resetAI();
   void startGameAndAutoPlay(seed);
+}
+
+function confirmMenu() {
+  if (menu.value === 'pause') {
+    cancelAI();
+    aiExpanded.value = false;
+    goHome();
+    return;
+  }
+  const replace = menu.value === 'replace';
+  if (abandon() && replace) handleStart();
+}
+
+let restoringTurn = false;
+function continueGame() {
+  const round = saved.value;
+  if (!round || gameState.value) return;
+  seedInput.value = seedError.value = '';
+  restoringTurn = round.game.phase === 'discard' && round.game.currentPlayer === 0;
+  play.resumeRound(round);
 }
 
 function onSaveSettings(config: AIProviderConfig, settings: AppSettings) {
@@ -456,11 +505,12 @@ function moveSelection(dir: -1 | 1) {
 
 /** 全局键盘快捷键 */
 function onKeyDown(e: KeyboardEvent) {
-  if (showTutorial.value || reviewMode.value) return;
+  if (showTutorial.value || reviewMode.value || showSettings.value || menu.value || branch.value) return;
   if (e.key === 'Escape' && aiExpanded.value && !showSettings.value) {
     aiExpanded.value = false;
     return;
   }
+  if (e.key === 'Escape' && !props.startAt && active.value) { e.preventDefault(); pause(); return; }
   const tag = (document.activeElement?.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'button' || tag === 'summary') return;
   const game = gameState.value;
@@ -497,7 +547,14 @@ watch(() => gameState.value?.phase, (phase) => {
   const game = gameState.value;
   if (!props.startAt && game && (phase === 'hu' || phase === 'draw_end')) {
     if (historySaved.value) history.value = loadGameHistory();
+    // 另一页面已结算这份存档时，保留首次结算和已有的复盘练习。
+    const existing = history.value.findIndex(item => item.roundId === play.roundId.value);
+    if (existing >= 0) {
+      history.value.unshift(...history.value.splice(existing, 1));
+      return;
+    }
     const summary: GameSummary = {
+      roundId: play.roundId.value,
       date: new Date().toISOString(),
       winner: game.winner,
       turns: game.turnCount,
@@ -515,6 +572,8 @@ watch(() => gameState.value?.phase, (phase) => {
 watch(
   () => gameState.value?.phase === 'discard' && gameState.value?.currentPlayer === 0,
   (isPlayerTurn, wasPlayerTurn) => {
+    // 重新进入同一手牌时不重复发起可能计费的分析。
+    if (restoringTurn) { restoringTurn = false; return; }
     if (isPlayerTurn && !wasPlayerTurn && appSettings.value.autoAnalysis && aiConfig.value.apiKey) {
       analyzeCurrentGame(true);
     }
@@ -536,7 +595,12 @@ watch(
   flex-direction: column;
   align-items: center;
   gap: var(--space-6);
-  margin-top: 120px;
+  margin-block: auto;
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 12px 14px;
   color: var(--color-text-inverse);
   animation: fadeInUp var(--dur-slow) var(--ease-out);
 }
@@ -545,6 +609,24 @@ watch(
   font-size: 32px;
   letter-spacing: 2px;
 }
+.start-options { display: flex; align-items: center; justify-content: center; gap: 24px; flex-wrap: wrap; width: 100%; }
+.resume-card {
+  width: min(348px, 100%);
+  display: grid;
+  gap: 16px;
+  padding: 16px 20px 20px;
+  background: linear-gradient(140deg, #235038, #112f20);
+  border: 1px solid #c9b77588;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 8px 24px #05180c44;
+}
+.resume-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.resume-heading h2 { font-size: 20px; color: var(--color-gold); }
+.resume-card p { color: #e0f1df; }
+.abandon { font-size: 14px; padding: 6px 12px; color: #ffcbc4; }
+.has-round .seed-panel .btn { width: 100%; }
+.save-warning { color: var(--color-gold); font-size: 14px; }
+.pause { color: var(--color-gold); }
 .seed-panel {
   display: flex;
   flex-direction: column;
@@ -554,7 +636,7 @@ watch(
 .start-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .start-links .btn { padding-inline: 14px; }
 .seed-label {
-  color: var(--color-text-muted);
+  color: #c2d5c7;
   font-size: var(--font-md);
 }
 .seed-input {
@@ -569,7 +651,7 @@ watch(
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 .seed-input::placeholder {
-  color: var(--color-text-muted);
+  color: #b3c7b7;
 }
 .seed-input:focus {
   outline: none;
@@ -700,6 +782,16 @@ watch(
 }
 
 @media (orientation: landscape) and (max-height: 560px) {
+  .start-screen {
+    gap: 14px;
+    padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  }
+  .start-screen h1 { font-size: 27px; }
+  .start-screen .btn, .seed-input { min-height: calc(44px / var(--stage-scale, 1)); padding-block: 6px; }
+  .start-options { gap: 36px; flex-wrap: nowrap; }
+  .start-message { max-width: 680px; }
+  .resume-card { gap: 12px; padding: 12px 18px 16px; }
+  .seed-panel { gap: 9px; }
   .game-row--ai-expanded { flex-direction: column-reverse; }
   .game-row--ai-expanded .compact-main { flex: 0 0 auto; }
   .game-row--ai-expanded .compact-main .game-board { flex: 0 0 auto; }
@@ -726,5 +818,12 @@ watch(
     grid-column: 2; grid-row: 1 / 5; min-height: 0; overflow-y: auto;
     border-top: 0; border-left: 1px solid var(--color-surface-border); padding: 0 0 0 10px;
   }
+}
+@media (orientation: landscape) and (max-height: 560px) and (max-width: 760px) {
+  .resume-card { width: 388px; }
+  .resume-heading h2 { font-size: 24px; }
+  .start-screen .btn, .seed-input, .resume-card p, .seed-label, .start-message { font-size: 20px; }
+  .seed-panel, .seed-input { width: 310px; }
+  .game-container--compact .top-bar .btn { font-size: 18px; }
 }
 </style>
